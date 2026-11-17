@@ -27,6 +27,7 @@ nav:
       - Configuration: 09-configuration.md
       - Development: 10-development.md
       - Roadmap: 11-roadmap.md
+      - Canon test checklist: canon-test-checklist.md
   - Architecture decisions:
       - Process: adr/README.md
       - ADR 0001: adr/0001-record-architecture-decisions.md
