@@ -147,6 +147,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frame itself after auto-exposure settles (now also used by
   `--capture`). Tests: `test_calibration_quick` (6).
 
+### Proposed — waiting for Canon measurements (not implemented)
+
+- **Async camera queue** (opt-in via `camera.async_capture: true`) —
+  proposed, waiting for M1/M5 measurements in
+  `docs/canon-test-checklist.md` on the Canon rig. If `capture.read`
+  ≈ 33 ms on real hardware, the queue is unnecessary; if it is back at
+  ≈ 1000 ms (the bench device delivered ~1 fps), implement it as a
+  wrapper `AsyncCameraSource` with a "latest frame wins" policy,
+  `frame_id`/`timestamp_us` stamped by the reader thread.
+- **Depth fp16: 35.5 ms on RTX 3080 Ti (budget 33 ms).** Decision gate:
+  M3 in `docs/canon-test-checklist.md` re-measures on the Canon rig.
+  If ≤ 33 ms — no change. If > 33 ms — fp16 ONNX export
+  (`scripts/export_depth_onnx.py` already exists) plus moving the
+  bicubic upsample onto the GPU path (both proposed).
+
 ### Changed
 
 - `CaptureSource` contract: added abstract `read()`; `frames()` remains
