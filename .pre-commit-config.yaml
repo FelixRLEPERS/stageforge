@@ -3,17 +3,25 @@ default_language_version:
 
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.8.4
+    rev: v0.16.7
     hooks:
       - id: ruff
         args: [--fix]
       - id: ruff-format
 
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.13.0
+    rev: v2.3.1
     hooks:
       - id: mypy
-        additional_dependencies: [pydantic, pyyaml, numpy]
+        # Scope mirrors CI (`mypy src`) and pyproject (`packages = ["stageforge"]`):
+        # tests/scripts are not strict-typed and must not be dragged in.
+        files: ^src/
+        # The isolated hook env sees only these packages. opencv-python ships
+        # cv2 stubs (13 src modules import cv2); types-PyYAML covers the bare
+        # `import yaml` (storylink/yaml_provider.py, orchestrator/__main__.py).
+        # Same class of bug as CI commit a6133f3 — fresh env, missing stubs.
+        additional_dependencies:
+          [pydantic, pyyaml, types-PyYAML, numpy, opencv-python]
         args: [--config-file=pyproject.toml]
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
