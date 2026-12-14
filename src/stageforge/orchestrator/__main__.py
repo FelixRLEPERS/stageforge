@@ -43,7 +43,7 @@ def _report(stats: RunStats) -> None:
     print(
         f"mode={stats.mode} total_frames={stats.total_frames} "
         f"avg_latency_ms={stats.avg_latency_ms:.1f} fps={stats.fps:.1f} "
-        f"desyncs={stats.desyncs}"
+        f"desyncs={stats.desyncs} dropped={stats.dropped}"
     )
 
 
@@ -68,7 +68,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     _configure_streams()
-    config = _load_config(args.config)
+    try:
+        config = _load_config(args.config)
+    except OSError as exc:
+        logger.error(f"cannot read config {args.config}: {exc}")
+        return 1
     if args.dry_run and not config:
         config = {"mode": "synthetic", "output": {"mode": "null"}}
     if args.dry_run:
