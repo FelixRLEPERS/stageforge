@@ -1,4 +1,4 @@
-# ORT-GPU smoke session: stop the local LLM server (:8090) -> depth
+﻿# ORT-GPU smoke session: stop the local LLM server (:8090) -> depth
 # benchmarks -> fp16 drift smoke -> restart the server. The R3-closing
 # smoke (docs/canon-test-checklist.md, M3 section); its artefacts go to
 # the smoke report: providers, DLL log (order + torch-in-modules), Tier,
