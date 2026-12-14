@@ -22,6 +22,9 @@ site/
 # Pipeline run output (FileOutputSink)
 out/
 
+# Machine-generated declarations (MCP tooling), not project sources
+generated/
+
 # Generated media (tools/image_mcp.py writes here)
 assets/generated/
 
