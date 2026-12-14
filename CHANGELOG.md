@@ -146,6 +146,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `_grab(camera, warmup=5)` helper so `--quick --camera 0` grabs the
   frame itself after auto-exposure settles (now also used by
   `--capture`). Tests: `test_calibration_quick` (6).
+- **Latency budget enforcement** (`pipeline.latency_budget_frames`,
+  default 4 ≈ 133 ms at 30 fps; 0 or negative disables): a frame older
+  than the budget is dropped and counted in `RunStats.dropped` instead
+  of reaching air, and the run report line gained `dropped=N`.
+- **Threaded multi-camera capture** (`camera.threaded`, library default
+  false, `configs/dev.yaml` turns it on): each source gets its own
+  reader thread feeding a latest-wins slot, so a slow blocking
+  `capture.read` no longer serialises with depth/composite; `close()`
+  is idempotent. This is the "latest frame wins" reader of the async
+  queue proposal, implemented ahead of the Canon measurements.
+- **fp16 ONNX depth export**: `scripts/export_depth_onnx.py --fp16`
+  exports half-precision weights with the fp32→fp16 cast traced inside
+  the graph (round-trip drift 0.0078 against the fp32 torch reference,
+  tolerance 0.05). The provider casts the batch to whatever input type
+  the session declares and normalises fp16 outputs before the resize,
+  so the graph drops in through the existing `backend` / `onnx_path`
+  keys — the M3 optimisation is one config switch away. New
+  `scripts/bench_depth_stages.py` times every stage of the depth path
+  (processor / transfer / forward / upsample / to_host / normalise)
+  separately, so the optimisation target is a measured fact.
+- **Story-link asset caching**: per-topic assets load once per run
+  instead of once per frame.
+- **Environment support that the docs already promised**:
+  `STAGEFORGE_CONFIG` (config path when `--config` is absent),
+  `STAGEFORGE_LOG_LEVEL` (validated — an unknown value warns and keeps
+  the current level, never kills the run) and `STAGEFORGE_FAKE_INPUT=1`
+  (same effect as `--dry-run`). Previously documented in
+  `docs/09-configuration.md` / `10-development.md` but read by no code.
+- Tests: `test_pipeline_latency`, `test_capture_multi`,
+  `test_orchestrator_main` (CLI contract incl. the env vars),
+  `test_ndi_sink` (fake `NDIlib`), `test_onnx_fp16_graph_matches_fp32`
+  (CPU execution providers — no GPU needed).
+- **Nightly perf gate** (`.github/workflows/perf.yml`):
+  `profile_pipeline.py` gained `--budget-ms` / `--fail-over`; the
+  workflow runs it nightly with a 150 ms default (GitHub runners are
+  slower than the customer's RTX box — retune with the
+  `PERF_BUDGET_MS` repository variable) and uploads the profile table
+  as an artifact on every run.
 
 ### Proposed — waiting for Canon measurements (not implemented)
 
@@ -155,12 +193,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ≈ 33 ms on real hardware, the queue is unnecessary; if it is back at
   ≈ 1000 ms (the bench device delivered ~1 fps), implement it as a
   wrapper `AsyncCameraSource` with a "latest frame wins" policy,
-  `frame_id`/`timestamp_us` stamped by the reader thread.
+  `frame_id`/`timestamp_us` stamped by the reader thread. Note:
+  `camera.threaded` (Added above) already ships the latest-wins reader
+  — what remains to decide on the rig is whether threaded reads are
+  enough or the full async wrapper with stamped frames is needed.
 - **Depth fp16: 35.5 ms on RTX 3080 Ti (budget 33 ms).** Decision gate:
   M3 in `docs/canon-test-checklist.md` re-measures on the Canon rig.
-  If ≤ 33 ms — no change. If > 33 ms — fp16 ONNX export
-  (`scripts/export_depth_onnx.py` already exists) plus moving the
-  bicubic upsample onto the GPU path (both proposed).
+  If ≤ 33 ms — no change. If > 33 ms — the fp16 ONNX graph
+  (`export_depth_onnx.py --fp16`, exported and tested; switch via
+  `backend: "onnx"`) plus moving the bicubic upsample onto the GPU.
+  `bench_depth_stages.py` now shows *which* stage to cut before
+  touching any code — run it on the rig first.
 
 ### Changed
 
@@ -183,9 +226,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mypy` overrides added for the optional extras (`torch`,
   `transformers`, `timm`, `NDIlib`) and `loguru`, all of which may be
   absent from CI.
+- **CI: Python 3.13 joined the matrix** (3.11/3.12/3.13) and the
+  classifiers list; `pytest-cov` moved into the `dev` extra.
+- **CI: coverage gate at 80 %** (`pytest --cov-fail-under=80`).
+  Measured, not guessed: with the `[dev]` extra only — the imports CI
+  does not install (torch/transformers/onnxruntime) blocked — the
+  suite covers 83 %; 80 leaves a margin for platform differences.
+- **CLI contract hardened**: a missing or unreadable config file exits
+  1 with a logged explanation instead of a traceback.
+- `generated/` (machine-generated MCP declarations) is gitignored.
+- `docs/09-configuration.md` / `10-development.md` document the new
+  keys (`camera.threaded`, `pipeline.latency_budget_frames`,
+  `reconstruction.monocular.precision/backend/onnx_path`), the env
+  table, the coverage gate and the perf probes.
 
 ### Fixed
 
+- **pre-commit `mypy` hook was broken** (stale revs, no stub deps):
+  scoped to `files: ^src/` (mirrors the CI `mypy src` job), given
+  `additional_dependencies` + `types-PyYAML` + `opencv-python`, revs
+  bumped to ruff v0.16.7 / mypy v2.3.1. Verified live:
+  `pre-commit run mypy --all-files` → Passed.
 - **`pip install -e ".[ml]"` resolved `torch>=2.0` to the CPU wheel
   from PyPI and would have silently replaced the existing CUDA build**
   (`2.6.0+cu124`, `cuda_available=True`). The running install was

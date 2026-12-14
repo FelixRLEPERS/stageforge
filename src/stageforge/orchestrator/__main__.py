@@ -3,11 +3,20 @@
 With ``--config`` (or ``--dry-run``) the real MVP chain runs; without any
 arguments the original scaffold is reported, which keeps bare invocations
 of the module informative instead of silently opening cameras.
+
+Environment (documented in ``docs/09-configuration.md``):
+
+- ``STAGEFORGE_CONFIG`` — config path used when ``--config`` is absent.
+- ``STAGEFORGE_LOG_LEVEL`` — ``trace|debug|info|warn|error``; an unknown
+  value is ignored with a warning, never fatal.
+- ``STAGEFORGE_FAKE_INPUT=1`` — same effect as ``--dry-run`` (forces
+  ``mode=synthetic``), so CI/compose files need no CLI changes.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from typing import Any
 
@@ -17,6 +26,39 @@ from stageforge.core.log import logger
 from stageforge.orchestrator.pipeline import PipelineError, RunStats, StageForgePipeline
 
 _MESSAGE = "StageForge scaffold — replace in MVP phase"
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+# loguru level names (WARN is an alias of WARNING); anything else is a typo.
+_LOG_LEVELS = frozenset(
+    {"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "WARN", "ERROR", "CRITICAL"}
+)
+
+
+def _env_flag(name: str) -> bool:
+    """Truthy check for a ``STAGEFORGE_*`` switch (1/true/yes/on)."""
+    return os.environ.get(name, "").strip().lower() in _TRUE_VALUES
+
+
+def _apply_log_level() -> None:
+    """Apply ``STAGEFORGE_LOG_LEVEL`` to whichever logger backend is present.
+
+    The level is validated before any sink is touched — the loguru logger
+    is process-global, and a ``remove()`` followed by a failed ``add()``
+    would leave every later call sink-less.
+    """
+    level = os.environ.get("STAGEFORGE_LOG_LEVEL", "").strip().upper()
+    if not level:
+        return
+    if level not in _LOG_LEVELS:
+        logger.warning(
+            f"unknown STAGEFORGE_LOG_LEVEL={level!r}; expected one of "
+            f"{sorted(_LOG_LEVELS)} — keeping the current level"
+        )
+        return
+    if hasattr(logger, "remove"):  # loguru: swap the default sink's level
+        logger.remove()
+        logger.add(sys.stderr, level=level)
+    else:  # stdlib fallback from core/log.py
+        logger.setLevel(level)
 
 
 def _load_config(path: str | None) -> dict[str, Any]:
@@ -68,14 +110,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     _configure_streams()
+    _apply_log_level()
+    config_path = args.config or os.environ.get("STAGEFORGE_CONFIG") or None
+    dry_run = args.dry_run or _env_flag("STAGEFORGE_FAKE_INPUT")
     try:
-        config = _load_config(args.config)
+        config = _load_config(config_path)
     except OSError as exc:
-        logger.error(f"cannot read config {args.config}: {exc}")
+        logger.error(f"cannot read config {config_path}: {exc}")
         return 1
-    if args.dry_run and not config:
+    if dry_run and not config:
         config = {"mode": "synthetic", "output": {"mode": "null"}}
-    if args.dry_run:
+    if dry_run:
         config["mode"] = "synthetic"
 
     if not config:
@@ -87,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         debug = dict(debug) if isinstance(debug, dict) else {}
         config["debug"] = {**debug, "record_raw": True}
 
-    pipeline = StageForgePipeline(config, dry_run=args.dry_run)
+    pipeline = StageForgePipeline(config, dry_run=dry_run)
     try:
         stats = pipeline.run(max_frames=args.frames)
     except (PipelineError, RuntimeError, ValueError, NotImplementedError) as exc:

@@ -37,6 +37,8 @@ STAGES = (
     "sink.send",
 )
 
+__all__ = ["main"]
+
 
 def _load_config(path: Path) -> dict[str, Any]:
     """Read the YAML config and force the hardware-free synthetic path."""
@@ -96,6 +98,17 @@ def main(argv: list[str] | None = None) -> int:
         choices=("plain", "bars", "pillarbox"),
         help="synthetic pattern; plain keeps the full 1920x1080 (5D Mark IV, no bars)",
     )
+    parser.add_argument(
+        "--budget-ms",
+        type=float,
+        default=BUDGET_MS,
+        help="per-frame budget the TOTAL is judged against (default: the 33 ms gate)",
+    )
+    parser.add_argument(
+        "--fail-over",
+        action="store_true",
+        help="exit 1 when TOTAL exceeds the budget (used by the nightly CI perf gate)",
+    )
     args = parser.parse_args(argv)
 
     config = _load_config(Path(args.config))
@@ -131,12 +144,12 @@ def main(argv: list[str] | None = None) -> int:
         ms = totals[stage] * 1000.0 / count
         total_ms += ms
         print(f"  {stage:<18} {ms:8.2f}")
-    print(
-        f"  {'TOTAL':<18} {total_ms:8.2f}   budget {BUDGET_MS:.0f} ms -> "
-        + ("OK" if total_ms <= BUDGET_MS else "OVER")
-    )
+    verdict = "OK" if total_ms <= args.budget_ms else "OVER"
+    print(f"  {'TOTAL':<18} {total_ms:8.2f}   budget {args.budget_ms:.0f} ms -> {verdict}")
     if frame is not None and frame.data is not None and mask is not None:
         print(f"frame.image.shape={frame.data.shape} alpha.data.shape={mask.data.shape}")
+    if args.fail_over and verdict == "OVER":
+        return 1
     return 0
 
 

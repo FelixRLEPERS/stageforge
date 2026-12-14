@@ -1,0 +1,44 @@
+name: Perf
+
+# Nightly synthetic-profile gate: catches frame-budget regressions that
+# unit tests cannot see. The 33 ms budget is for the customer's RTX
+# machine; GitHub runners are slower and shared, so the gate default is
+# 150 ms (~5x the locally measured 31 ms) and can be retuned with the
+# repository variable PERF_BUDGET_MS without touching this file.
+
+on:
+  schedule:
+    - cron: "23 4 * * *" # nightly, off the hour to dodge runner congestion
+  workflow_dispatch:
+
+jobs:
+  profile:
+    name: synthetic 1080p stage profile
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install package with dev extras
+        run: python -m pip install -e ".[dev]"
+
+      - name: Profile every stage against the budget
+        shell: bash
+        run: |
+          set -o pipefail
+          BUDGET="${{ vars.PERF_BUDGET_MS }}"
+          BUDGET="${BUDGET:-150}"
+          python scripts/profile_pipeline.py --frames 20 --budget-ms "$BUDGET" --fail-over | tee perf-profile.txt
+
+      - name: Upload the profile table
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-profile
+          path: perf-profile.txt

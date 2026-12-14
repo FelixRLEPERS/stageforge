@@ -35,6 +35,42 @@ def test_missing_config_file_exits_1_without_traceback(tmp_path: Path) -> None:
     assert code == 1
 
 
+def test_env_config_is_used_without_cli_flag(capsys, tmp_path: Path, monkeypatch) -> None:
+    """``STAGEFORGE_CONFIG`` fills in for a missing ``--config``."""
+    config = tmp_path / "via-env.yaml"
+    config.write_text(
+        "mode: synthetic\n"
+        "camera:\n"
+        "  num_cameras: 1\n"
+        "  synthetic:\n"
+        "    pattern: plain\n"
+        "output:\n"
+        '  mode: "null"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STAGEFORGE_CONFIG", str(config))
+    code = main(["--frames", "1"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "total_frames=1" in out
+
+
+def test_env_fake_input_forces_synthetic(capsys, monkeypatch) -> None:
+    """``STAGEFORGE_FAKE_INPUT=1`` behaves like ``--dry-run``."""
+    monkeypatch.setenv("STAGEFORGE_FAKE_INPUT", "1")
+    code = main(["--frames", "1"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "mode=synthetic" in out
+
+
+def test_unknown_log_level_is_a_warning_not_a_crash(capsys, monkeypatch) -> None:
+    """A typo in ``STAGEFORGE_LOG_LEVEL`` must not kill the run."""
+    monkeypatch.setenv("STAGEFORGE_LOG_LEVEL", "chatty")
+    code = main(["--dry-run", "--frames", "1"])
+    assert code == 0
+
+
 def test_explicit_config_runs_and_reports(capsys, tmp_path: Path) -> None:
     config = tmp_path / "mini.yaml"
     config.write_text(

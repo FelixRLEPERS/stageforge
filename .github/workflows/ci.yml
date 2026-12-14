@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
 
     steps:
       - name: Checkout
@@ -42,7 +42,12 @@ jobs:
         run: mypy src
 
       - name: Pytest
-        run: pytest -q
+        # The coverage gate is measured, not guessed: with the [dev] extra
+        # only (no torch/transformers/onnxruntime, as CI installs) the suite
+        # covers 83 % — simulated locally by blocking those imports
+        # (tests/test_reconstruction_monocular.py skips carry the rest).
+        # 80 leaves a margin for platform differences.
+        run: pytest -q --cov=stageforge --cov-report=term-missing --cov-fail-under=80
 
       - name: Verify repository line endings
         run: |

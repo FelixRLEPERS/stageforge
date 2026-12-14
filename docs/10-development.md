@@ -59,7 +59,34 @@ make fmt       # auto-fix
 make test      # pytest
 make docs      # mkdocs build --strict
 make clean     # remove caches
+
+# Coverage (the CI gate; measured, not guessed — see ci.yml):
+pytest -q --cov=stageforge --cov-report=term-missing --cov-fail-under=80
+
+# Nightly perf gate (also runs in CI via .github/workflows/perf.yml):
+python scripts/profile_pipeline.py --frames 20 --budget-ms 33 --fail-over
 ```
+
+The coverage gate is **80 %** because that is what the suite measures
+with the `[dev]` extra only — the imports CI does not install (torch,
+transformers, onnxruntime) are simulated locally by blocking them; the
+ML-heavy tests skip there, exactly as they do on a bare runner.
+
+## Performance probes
+
+`scripts/` carries the measurement tooling behind the 33 ms frame
+budget (decision gates in `docs/canon-test-checklist.md`):
+
+| Script | What it measures |
+|--------|------------------|
+| `profile_pipeline.py` | per-stage latency of the full synthetic chain (`capture.read` … `sink.send`) against the budget; `--fail-over` for CI |
+| `measure_depth_backends.py` | end-to-end depth latency per backend (transformers fp32/fp16, torch.compile, ONNX fp32/fp16 when exported) |
+| `bench_depth_stages.py` | the same path split per stage (processor / transfer / forward / upsample / to_host / normalise) — the optimisation target as a measured fact |
+| `export_depth_onnx.py` | ONNX export; `--fp16` is the M3 half-precision graph |
+
+All of them need `.[ml]` (the bench scripts also `[onnx-gpu]` for the
+ONNX rows) and one heavy GPU process at a time — stop any LLM server
+before a run and start it again after.
 
 ## Adding a test
 

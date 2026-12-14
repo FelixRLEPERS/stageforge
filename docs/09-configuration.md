@@ -26,6 +26,14 @@ calibration:
   apply_before: "reconstruction"   # "segmentation" accepted but deferred
 ```
 
+```yaml
+pipeline:
+  latency_budget_frames: 4     # a frame older than this many camera frames
+                               # (4 / 30 fps ≈ 133 ms) is dropped and counted
+                               # in RunStats.dropped instead of reaching air;
+                               # 0 or negative disables the check
+```
+
 `enabled: false` compiles to an identity function, so an absent or
 disabled block is a no-op. When enabled, `profile` must be a
 `CameraProfile` JSON with a `lut_path`; the build fails fast (before
@@ -37,6 +45,10 @@ mode: monocular                # monocular | synthetic (--dry-run forces synthet
 camera:
   num_cameras: 2               # how many entries below to activate
   max_skew: 2                  # frame-id spread tolerated before counting a desync
+  threaded: true               # reader thread per camera + latest-wins slot:
+                               # a slow capture.read no longer serialises with
+                               # depth/composite (capture/multi.py). Library
+                               # default is false; dev.yaml turns it on.
   cameras:
     - name: "5D Mark IV"       # camera_id used in logs and Frame
       source: 0                # cv2.VideoCapture index
@@ -59,6 +71,13 @@ reconstruction:
     device: "auto"             # auto | cuda | cpu
     model_id: "depth-anything/Depth-Anything-V2-Small-hf"
     near_is_high: true         # native model polarity; output is always 0 = near
+    precision: "fp16"          # fp16 (CUDA only) | fp32 — transformers path
+    # M3 optimisation (docs/canon-test-checklist.md): when the fp16
+    # transformers path misses the 33 ms budget, export the half-precision
+    # graph once and switch the backend to it:
+    #   python scripts/export_depth_onnx.py --fp16
+    # backend: "onnx"          # transformers (default) | onnx
+    # onnx_path: "models/depth_anything_v2_small_fp16.onnx"
 
 segmentation:
   depth_alpha:
@@ -154,6 +173,9 @@ MVP keys (raised by `builder.py`, before any device is opened):
 - `camera.synthetic.pattern` must be `plain`, `bars` or `pillarbox`.
 - `camera.autocrop.target_aspect` accepts `"W:H"`, a float or `null`;
   an unparsable value logs a warning and falls back to the default.
+- `reconstruction.monocular.backend` must be `transformers` or `onnx`
+  (raised by the provider at build time, e.g.
+  `unknown backend 'tensorflow', expected one of ('onnx', 'transformers')`).
 - `debug.raw_format` must be `png`, `jpg` or `jpeg` (raised when
   `record_raw: true`, before any device is opened).
 
@@ -173,9 +195,10 @@ applies to the scaffold keys above.
 
 | Variable | Meaning |
 |----------|---------|
-| `STAGEFORGE_CONFIG` | Path to the YAML file |
-| `STAGEFORGE_LOG_LEVEL` | `trace|debug|info|warn|error` |
-| `STAGEFORGE_FAKE_INPUT` | Use a synthetic source (tests/CI) |
+| `STAGEFORGE_CONFIG` | Path to the YAML file (used when `--config` is absent) |
+| `STAGEFORGE_LOG_LEVEL` | `trace\|debug\|info\|warn\|error`; unknown values warn and are ignored |
+| `STAGEFORGE_FAKE_INPUT` | `1` forces `mode=synthetic`, same effect as `--dry-run` (tests/CI/compose) |
+| `STAGEFORGE_AR_PLACEHOLDER` | `1`: story-link assets render as a labelled green cue box (no real AR images needed) |
 
 ## Running it
 
@@ -193,8 +216,9 @@ python -m stageforge.orchestrator --config configs/dev.yaml --dry-run --frames 6
 python -m stageforge.orchestrator
 ```
 
-Every run ends with a summary line:
+Every run ends with a summary line (`dropped` counts frames the latency
+budget rejected, see `pipeline.latency_budget_frames`):
 
 ```
-mode=synthetic total_frames=3 avg_latency_ms=41.2 fps=24.3 desyncs=0
+mode=synthetic total_frames=3 avg_latency_ms=41.2 fps=24.3 desyncs=0 dropped=0
 ```
