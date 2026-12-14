@@ -384,6 +384,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     (already MEASURED in the audit). Exclusions and reasons are a
     required smoke-report field. The filter runs before any factory is
     built, so excluded rows cost nothing.
+  - **GPU smoke run + verdicts** (2026-12-14, artefacts
+    `docs/smoke-reports/2026-12-14/`): pre-flight idle CONFIRMED after
+    the criterion was revised on a measured false negative (desktop GUI
+    apps appear in `--query-compute-apps` with `[N/A]` memory — "zero
+    apps" can never hold on a logged-in desktop); revised criterion:
+    no app with numeric `used_memory` > 100 MiB AND VRAM < 2000 MiB.
+    The LLM restart moved to a `finally` block, so no exit path leaves
+    the provider dead (the first abort did — until a manual reboot).
+    Measure rows n=600/warmup=60: transformers fp16 p95 36.34 ms, onnx
+    (cuda) p95 71.25 / 72.19 ms — **M3 stays OPEN** (p95 component
+    fails; ladder step 1, the fp16 ONNX graph, is a measured LOSS on
+    the call line and was not adopted). ORT fallback: CUDA EP
+    MEASURED (not Tier C) but under Tier B on the gate protocol;
+    mini-timing (n=15) points at clock ramp — attribution unresolved.
+    Drift **PASS** (raw max-abs 0.009100 <= 0.05 vs baseline 0.0037,
+    input hash MATCH). `"torch" in sys.modules` at the EP assert:
+    False — MEASURED (separate-process design).
 
 ### Proposed — waiting for Canon measurements (not implemented)
 

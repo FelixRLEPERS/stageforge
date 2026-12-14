@@ -129,9 +129,15 @@ powershell -ExecutionPolicy Bypass -File scripts\gpu-bench-ortgpu.ps1
 Machine-specific part: the script kills and restarts the local LLM
 server on :8090 (`D:\llamAmpere\start-qwen4-iq3xxs.cmd`) — edit the
 restart path if the provider differs. Before measuring, the script
-asserts the GPU is idle (`nvidia-smi --query-compute-apps` empty, VRAM
-under threshold; abort on a dirty GPU — "killed :8090" is not "GPU
-free"). The smoke report must carry: pre-flight idle CONFIRMED,
+asserts the GPU is idle — **no compute app reporting a numeric
+`used_memory` above 100 MiB, and VRAM under threshold**; abort on a
+dirty GPU ("killed :8090" is not "GPU free"). A bare
+`--query-compute-apps` count is NOT the criterion: every GUI process on
+a logged-in desktop (explorer, browsers, …) appears there with `[N/A]`
+memory (DirectComposition contexts), so "zero apps" can never hold
+(measured 2026-12-14: 13 desktop apps, 0 heavy, VRAM 829 MiB — idle).
+The server restart runs in a `finally` block: an abort never leaves
+:8090 dead (the first abort did — until a manual reboot). The smoke report must carry: pre-flight idle CONFIRMED,
 **n/warmup per row** (Tier rows at the protocol's ≥ 600 / ≥ 60; the
 stage bench's reduced n marked as such), the **excluded-backends list
 with reasons** (torch.compile — ~27 min CUDA trace to a known
@@ -159,6 +165,28 @@ For gate-grade numbers use protocol v2 (see rule 8 above and
 `docs/canon-test-checklist.md` M3): `--frames 600 --warmup 60`, judge on
 the printed p95/std columns, label any reduced n. The 20-frame defaults
 are a smoke test.
+
+**Smoke result 2026-12-14 (this machine, RTX 3080 Ti, driver 621.47;
+artefacts: `docs/smoke-reports/2026-12-14/`)** — pre-flight idle
+CONFIRMED; measure rows n=600/warmup=60: transformers fp16 p50 33.31 /
+p95 36.34 ms, onnx (cuda) fp32 p95 71.25 ms, onnx fp16 p95 72.19 ms.
+M3 stays **open** on the p95 component (fastest backend 36.34 > 33 ms);
+the slot-overwrite/yield components belong to the rig run (no capture
+loop in the smoke). Ladder step 1 (fp16 ONNX graph) is a measured LOSS
+on the call line (72.19 vs 36.34 p95) — not adopted; step 2 (host-side
+stage cuts) is next. ORT fallback: CUDA EP MEASURED (not Tier C), but
+p95 72.19 ms is under Tier B's 66 ms on the gate protocol; the smoke's
+mini-timing (n=15, warm GPU) p50 21.09 / p95 47.06 ms points at clock
+ramp / harness overhead — attribution unresolved, recorded as such.
+Drift **PASS**: raw max-abs 0.009100 vs baseline 0.0037 (tolerance
+0.05), same fixed input (hash MATCH), normalised 0.00266 diagnostic,
+post-normalise depth-jump 0.003793 diagnostic. EP attribution:
+preload_dlls=True + torch/lib on PATH logged; ORT 1.31.1 (cu13 build)
+logs `cublas*_13`/`cudart*_13` load failures yet registers the CUDA EP
+and runs at GPU speed — it resolves working cuBLAS/cuDNN under the
+cu12/cuDNN-9 names torch ships; "preload was what worked" stays
+DERIVED (no isolated run with the PATH fix disabled). Clocks 210→1815
+MHz, 46–61 °C — no throttling; the p95 spread is power-state ramp.
 
 ## Adding a test
 

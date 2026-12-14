@@ -82,14 +82,17 @@ The 35.5 ms figure in `CHANGELOG.md` and the `precision: "fp16"` comment in
 `configs/dev.yaml` were measured on a **GeForce RTX 3080 Ti** — the customer
 rig is a different GPU, so re-measure here before trusting any budget claim.
 
-- [ ] Record the full distribution per backend (avg / p50 / p95 / p99 / std —
-       the table prints them).
+- [x] Record the full distribution per backend (avg / p50 / p95 / p99 / std —
+       the table prints them). — 2026-12-14: done, Result block at the end
+       of this section.
 - [ ] **Timing method is part of the gate:** the p95 figure is the
        *production call-line* with terminal synchronisation — exactly what
        `measure_depth_backends.py` times (the 31.83 ms of 2026-12-14). The
        stage bench's per-iteration total distribution is diagnostic only:
        per-stage host-sync timing inflated the stage sum ×1.47 against the
        call-line, so a stage-sum number must never be compared to the gate.
+       — 2026-12-14: honoured (gate p95 from the call line, n=600; the
+       stage bench marked diagnostic in the report).
 - [ ] **Dropped-rate, operationally defined.** Two causes, two counters —
        never conflate them:
       - `slot_overwrites` (RunStats, threaded capture only): capture-side
@@ -143,7 +146,8 @@ rig is a different GPU, so re-measure here before trusting any budget claim.
        not host-sync timing, before trusting the split); (3) stage
        pipelining (pre-process N+1 during forward N); (4) channels_last /
        CUDA graphs. If the rig comes in under the gate, do nothing.
-- [ ] **ONNX smoke criteria (pre-registered 2026-12-14, before measuring):**
+- [x] **ONNX smoke criteria (pre-registered 2026-12-14, before measuring;
+       executed 2026-12-14 — Result block at the end of this section):**
       **Pre-flight: the GPU idle assertion runs before Phase 1** —
       `nvidia-smi --query-compute-apps` empty and VRAM under threshold,
       abort on a dirty GPU. "Killed :8090" is not "GPU free": the
@@ -198,6 +202,55 @@ rig is a different GPU, so re-measure here before trusting any budget claim.
       per-map min-max **post-normalise** — so an affine scale/offset
       difference cannot mask or exaggerate the jump; the raw figure is
       printed as context only.
+
+#### Result — 2026-12-14, this machine (RTX 3080 Ti, driver 621.47)
+
+Smoke executed via `scripts/gpu-bench-ortgpu.ps1` (artefacts:
+`docs/smoke-reports/2026-12-14/`; environment post:
+`G:\OUTPUT\stageforge-audit-2026-12-14\environment-post-2026-12-14.txt`).
+
+- Pre-flight idle: **CONFIRMED** — after the criterion was revised the
+  same day on a measured false negative: 13 desktop GUI apps were
+  listed as compute apps with `[N/A]` memory while VRAM was 829 MiB
+  (DirectComposition contexts; "apps == 0" can never hold on a
+  logged-in desktop). Revised criterion: **no app with numeric
+  `used_memory` > 100 MiB AND VRAM < 2000 MiB**. The first abort also
+  left :8090 dead until a manual reboot — the restart now runs in a
+  `finally` block, so no exit path leaves the provider down.
+- Distribution (n=600, warmup=60, call line): transformers fp16 avg
+  33.66 / p50 33.31 / **p95 36.34** / p99 39.03 / std 1.56 ms; onnx
+  (cuda) fp32 p95 71.25 ms; onnx fp16 p95 72.19 ms (std 12–15 ms —
+  bimodal; clocks 210→1815 MHz, 46–61 °C, no throttling: power-state
+  ramp). Stage bench (diagnostic only, never gate-compared): onnx fp16
+  stage-sum p95 36.38 ms.
+- **Decision gate: M3 stays OPEN.** The p95 component fails on this
+  machine (fastest backend 36.34 > 33 ms). The slot-overwrite/yield
+  components are not measured here — no capture loop in the smoke;
+  they belong to the rig run. Ladder step 1 (fp16 ONNX graph) is a
+  **measured loss** on the call line (72.19 vs 36.34 p95) — not
+  adopted, per "each step only after a measured win"; step 2
+  (host-side stage cuts, CUDA-events instrumentation) is next.
+- ORT fallback Tier: CUDA EP **MEASURED** (providers[0] = CUDA, device
+  cuda, GPU-speed inference — not Tier C), but p95 72.19 ms is under
+  Tier B's 66 ms on the gate protocol. The mini-timing (n=15, warm
+  GPU, random input) p50 21.09 / p95 47.06 ms suggests the gap is
+  partly clock ramp / per-iteration harness overhead — attribution
+  **unresolved**, recorded as such (the protocols differ in n, input
+  and warm-up; "a number without its n is not a measurement").
+- Drift: **PASS** — raw max-abs **0.009100** vs baseline 0.0037
+  (tolerance 0.05), fixed-input hash MATCH (numpy unmoved at 2.5.3),
+  fp32 reference range [1.6561, 4.5197] = the pre-registered [1.66,
+  4.52]. Normalised 0.00266 (diagnostic); post-normalise depth-jump
+  ONNX-GPU vs transformers-fp16: 0.003793 (diagnostic; raw context
+  0.011719).
+- EP attribution: `preload_dlls=True torch_lib_on_path=True` logged;
+  ORT 1.31.1 (cu13 build) logs `cublasLt64_13 / cublas64_13 /
+  cudart64_13` load failures, yet the CUDA EP registers and runs at
+  GPU speed — working cuBLAS/cuDNN resolve under the names torch
+  ships (cu12 + cuDNN-9). "Preload was what worked" remains
+  **DERIVED** (no isolated run with the PATH fix disabled).
+  `"torch" in sys.modules` at the EP assert: **False — MEASURED**
+  (separate-process design).
 
 ### M4 — per-stage budget profile
 

@@ -1,0 +1,41 @@
+﻿torch 2.6.0+cu124  cuda_available=True
+frame 1920x1080, warmup=5 iters=40
+  backend                     processor transfer  forward upsample  to_hostnormalise    TOTAL
+python : 
+G:\stageforge\scripts\gpu-bench-ortgpu.ps1:140 знак:5
++     python scripts/bench_depth_stages.py --frames $StageFrames --warm ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+Loading weights:   0%|          | 0/287 [00:00<?, ?it/s]
+Loading weights: 100%|##########| 287/287 [00:00<00:00, 46498.97it/s]
+C:\Users\FelixR\AppData\Roaming\Python\Python313\site-packages\torch\nn\modules\module.py:1329: UserWarning: expandable
+_segments not supported on this platform (Triggered internally at C:\actions-runner\_work\pytorch\pytorch\pytorch\c10/c
+uda/CUDAAllocatorConfig.h:28.)
+  return t.to(
+[32m2026-12-14 19:58:16.767[0m | [1mINFO    [0m | [36mstageforge.reconstruction.onnx_support[0m:[36mopen_onnx_se
+ssion[0m:[36m151[0m - [1monnx cuda dll resolution: preload_dlls=True torch_lib_on_path=True[0m
+[32m2026-12-14 19:58:16.767[0m | [1mINFO    [0m | [36mstageforge.reconstruction.onnx_support[0m:[36mopen_onnx_se
+ssion[0m:[36m155[0m - [1mloading onnx depth model models\depth_anything_v2_small.onnx providers=['CUDAExecutionProv
+ider', 'CPUExecutionProvider'][0m
+[32m2026-12-14 19:58:19.565[0m | [1mINFO    [0m | [36mstageforge.reconstruction.onnx_support[0m:[36mopen_onnx_se
+ssion[0m:[36m151[0m - [1monnx cuda dll resolution: preload_dlls=True torch_lib_on_path=True[0m
+[32m2026-12-14 19:58:19.565[0m | [1mINFO    [0m | [36mstageforge.reconstruction.onnx_support[0m:[36mopen_onnx_se
+ssion[0m:[36m155[0m - [1mloading onnx depth model models\depth_anything_v2_small_fp16.onnx providers=['CUDAExecutio
+nProvider', 'CPUExecutionProvider'][0m
+  transformers fp16 (cuda)         9.98     1.32    15.40     0.08     5.54     8.72    41.03
+    totals p50/p95/p99/std        33.39    36.78   221.10    48.89
+[33mWARNING: The installed PyTorch 2.6.0+cu124 uses CUDA 12.x, but onnxruntime-gpu is built with CUDA 13.x. Please install PyTorch for CUDA 13.x to be compatible.[0m
+Failed to load cublasLt64_13.dll: Could not find module 'cublasLt64_13.dll' (or one of its dependencies). Try using the full path with constructor syntax.
+Failed to load cublas64_13.dll: Could not find module 'cublas64_13.dll' (or one of its dependencies). Try using the full path with constructor syntax.
+Failed to load cudart64_13.dll: Could not find module 'cudart64_13.dll' (or one of its dependencies). Try using the full path with constructor syntax.
+Please follow https://onnxruntime.ai/docs/install/#cuda-and-cudnn to install CUDA.
+  onnx (depth_anything_v2_small.onnx)    10.61     0.00    28.43     1.68     0.01     8.22    48.95
+    totals p50/p95/p99/std        43.24    46.26   179.47    34.25
+[33mWARNING: The installed PyTorch 2.6.0+cu124 uses CUDA 12.x, but onnxruntime-gpu is built with CUDA 13.x. Please install PyTorch for CUDA 13.x to be compatible.[0m
+Failed to load cudart64_13.dll: Could not find module 'cudart64_13.dll' (or one of its dependencies). Try using the full path with constructor syntax.
+Please follow https://onnxruntime.ai/docs/install/#cuda-and-cudnn to install CUDA.
+  onnx fp16 (depth_anything_v2_small_fp16.onnx)    10.59     0.00    17.38     2.37     0.01     8.17    38.51
+    totals p50/p95/p99/std        35.00    36.38   124.00    23.21
+best: onnx fp16 (depth_anything_v2_small_fp16.onnx) at 38.51 ms Ч budget 33 ms: OVER
