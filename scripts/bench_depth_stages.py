@@ -109,6 +109,9 @@ def _onnx_runner(
         t2 = _timed(stages, "transfer", t1)  # numpy cast: the "transfer" slot
         depth = holder[0].run(None, {"pixel_values": pixel_values})[0][0]
         t3 = _timed(stages, "forward", t2)
+        # fp16 graphs emit float16, which cv2.resize rejects (it takes
+        # 8u/16u/32f) — cast first, exactly like the production _infer_onnx.
+        depth = np.asarray(depth, dtype=np.float32)
         if depth.shape != (height, width):
             depth = cv2.resize(depth, (width, height), interpolation=cv2.INTER_CUBIC)
         t4 = _timed(stages, "upsample", t3)

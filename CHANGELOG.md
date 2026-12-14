@@ -421,6 +421,42 @@ Facts verified by measurement (not hypotheses):
 Decision: default backend = fp16 (fastest available). ONNX stays an
 opt-in via `backend="onnx"` in config.
 
+### Measured (depth backends, 2026-12-14)
+
+Re-measurement after the audit batch, on the same RTX 3080 Ti with the
+LLM server stopped (one heavy GPU process at a time), 20 frames at
+1920x1080 via `scripts/measure_depth_backends.py` and the new
+`scripts/bench_depth_stages.py`:
+
+| backend                    | avg ms | p95 ms | budget 33 ms |
+| -------------------------- | -----: | -----: | ------------ |
+| transformers fp32          |  48.42 |  50.01 | FAIL         |
+| transformers fp16 (cuda)   |  31.83 |  33.92 | **OK (avg)** |
+| torch.compile fp32         |   n/a  |    n/a | Dynamo error (transformers 5.x, unchanged from 2026-11-06) |
+| onnx fp32 (CPU EP)         | 834.33 | 844.15 | FAIL         |
+| onnx fp16 (CPU EP)         | 1335.52| 1376.57| FAIL         |
+
+Per-stage breakdown of the production path (transformers fp16, cuda):
+`processor 10.14 / transfer 1.81 / forward 21.57 / upsample 0.07 /
+to_host 5.46 / normalise 7.68 ms` — forward dominates; the summed
+stages (46.7) exceed the whole-call average (31.8) because timing each
+stage adds sync points the pipelined call hides.
+
+Facts the numbers settle:
+
+- **fp16 transformers now averages under the 33 ms budget** (31.8 ms;
+  p95 33.9 ms is a rounding of the same distribution). The M3 gate
+  says "<= 33 ms — no change": no preprocessing optimisation was
+  made, because the budget is met and a change would be unverifiable
+  upside. The fp16 ONNX graph stays as the prepared fallback.
+- The installed onnxruntime is **CPU-only** (`get_providers()` reports
+  `CPUExecutionProvider` for both graphs) — the `--fp16` export cannot
+  win here until an onnxruntime-gpu build with matching CUDA/cuDNN is
+  installed; that is an environment task, not a code task.
+- `bench_depth_stages.py` caught a real bug during this run: the
+  fp16 graph emits float16, which `cv2.resize` rejects; the stage
+  runner now casts to float32 first, exactly like `_infer_onnx`.
+
 ### Camera bench diagnosis (2026-11-06)
 
 Measured with `scripts/diagnose_camera.py` (two phases per index: the

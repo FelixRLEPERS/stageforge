@@ -71,12 +71,13 @@ reconstruction:
     device: "auto"             # auto | cuda | cpu
     model_id: "depth-anything/Depth-Anything-V2-Small-hf"
     near_is_high: true         # native model polarity; output is always 0 = near
-    precision: "fp16"          # fp16 (CUDA only) | fp32 — transformers path
-    # M3 optimisation (docs/canon-test-checklist.md): when the fp16
-    # transformers path misses the 33 ms budget, export the half-precision
-    # graph once and switch the backend to it:
+    precision: "fp16"          # fp16 (CUDA only, measured 31.8 ms avg on the
+                               # dev box) | fp32 — transformers path
+    # M3 fallback (docs/canon-test-checklist.md): fp16 transformers fits the
+    # 33 ms budget on the dev box, so the ONNX graph stays opt-in — if a
+    # slower rig misses the budget, export once and switch to it:
     #   python scripts/export_depth_onnx.py --fp16
-    # backend: "onnx"          # transformers (default) | onnx
+    # backend: "onnx"          # needs onnxruntime-gpu (CPU-only EP is ~26x slower)
     # onnx_path: "models/depth_anything_v2_small_fp16.onnx"
 
 segmentation:
