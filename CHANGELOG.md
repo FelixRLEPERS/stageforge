@@ -363,6 +363,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     assert into a MEASURED fact. The fixed input is a frozen `.npy`
     fixture, so the numpy version cannot move the input stream; the
     input hash before/after the install stays a report artefact.
+  - **Coverage ratchet re-measured and raised**: CI-sim (ML imports
+    blocked) covers 82.5 % after the iterations (was 83 %) — new code
+    added lines the blocked environment cannot reach. Gate moves
+    `--cov-fail-under` 80 -> 81 = floor(measured - 1), per the ratchet
+    rule (never lowered).
+  - **ORT reinstall per protocol** (2026-12-14): both hybrid dists
+    uninstalled, the empty `onnxruntime` namespace-package orphan
+    removed from the USER site-packages (the system-site glob missed
+    it — check both), offline install from the wheelhouse, single
+    dist confirmed, numpy unmoved at 2.5.3, `get_available_providers()`
+    now lists CUDAExecutionProvider.
   - **`measure_depth_backends.py --only <substring>`** (repeatable;
     default = every row, audit reproduction unchanged): the ORT smoke
     passes a subset — transformers fp16 + onnx rows at the protocol's

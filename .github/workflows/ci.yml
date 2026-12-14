@@ -44,10 +44,11 @@ jobs:
       - name: Pytest
         # The coverage gate is measured, not guessed: with the [dev] extra
         # only (no torch/transformers/onnxruntime, as CI installs) the suite
-        # covers 83 % — simulated locally by blocking those imports
+        # covers 82.5 % — simulated locally by blocking those imports
         # (tests/test_reconstruction_monocular.py skips carry the rest).
-        # 80 leaves a margin for platform differences.
-        run: pytest -q --cov=stageforge --cov-report=term-missing --cov-fail-under=80
+        # Ratchet rule: floor(measured - 1) = 81, never lowered; re-measured
+        # 2026-12-14 after the audit-review iterations (was 83 % before).
+        run: pytest -q --cov=stageforge --cov-report=term-missing --cov-fail-under=81
 
       - name: Verify repository line endings
         run: |
