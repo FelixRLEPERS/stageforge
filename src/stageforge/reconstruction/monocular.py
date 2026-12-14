@@ -20,12 +20,14 @@ from stageforge.reconstruction.onnx_support import open_onnx_session
 
 DEFAULT_MODEL_ID = "depth-anything/Depth-Anything-V2-Small-hf"
 DEFAULT_ONNX_PATH = "models/depth_anything_v2_small.onnx"
+DEFAULT_ONNX_FP16_PATH = "models/depth_anything_v2_small_fp16.onnx"
 ML_HINT = "monocular depth requires [ml] extras: pip install -e .[ml]"
 BACKENDS = ("onnx", "transformers")
 
 __all__ = [
     "BACKENDS",
     "DEFAULT_MODEL_ID",
+    "DEFAULT_ONNX_FP16_PATH",
     "DEFAULT_ONNX_PATH",
     "ML_HINT",
     "MonocularDepthProvider",
@@ -185,15 +187,24 @@ class MonocularDepthProvider(DepthProvider):
 
         ``scripts/export_depth_onnx.py`` verified the graph emits
         ``(1, h, w)`` — ``tensor[0]`` is the 2-D map; NaN/Inf are zeroed first.
+        The batch is cast to whatever input the session actually declares
+        (the ``--fp16`` export keeps an fp32 input with the half-precision
+        cast inside the graph; a half-input graph would be fed fp16).
         """
         import cv2
 
         batch = self._processor(images=rgb, return_tensors="np")
         pixel_values = np.asarray(batch["pixel_values"], dtype=np.float32)
+        input_type = self._session.get_inputs()[0].type  # e.g. tensor(float16)
+        if input_type.endswith("float16"):
+            pixel_values = pixel_values.astype(np.float16)
         tensor = self._session.run(None, {"pixel_values": pixel_values})[0]
         depth = tensor[0]
         assert depth.ndim == 2, f"Unexpected depth shape: {depth.shape}"
         depth = np.nan_to_num(depth, nan=0.0, posinf=0.0, neginf=0.0)
+        # fp16 graphs emit float16; cast before the resize so cv2 always
+        # sees a type it definitely accepts.
+        depth = np.asarray(depth, dtype=np.float32)
         if depth.shape != (height, width):
             depth = cv2.resize(depth, (width, height), interpolation=cv2.INTER_CUBIC)
         return np.asarray(depth, dtype=np.float32)

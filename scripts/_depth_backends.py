@@ -21,8 +21,18 @@ from stageforge.reconstruction.depth_norm import normalise_depth
 
 MODEL_ID = "depth-anything/Depth-Anything-V2-Small-hf"
 ONNX_MODEL = Path("models/depth_anything_v2_small.onnx")
+ONNX_FP16_MODEL = Path("models/depth_anything_v2_small_fp16.onnx")
 
-__all__ = ["MODEL_ID", "frame", "free_gpu", "hf_factory", "normalise", "onnx_factory"]
+__all__ = [
+    "MODEL_ID",
+    "ONNX_FP16_MODEL",
+    "ONNX_MODEL",
+    "frame",
+    "free_gpu",
+    "hf_factory",
+    "normalise",
+    "onnx_factory",
+]
 
 
 def frame(width: int = 1920, height: int = 1080) -> np.ndarray:
@@ -91,21 +101,28 @@ def hf_factory(common: tuple[Any, ...], device: str, mode: str) -> tuple[Any, An
     return runner, describe, cleanup
 
 
-def onnx_factory(common: tuple[Any, ...]) -> tuple[Any, Any, Any]:
-    """Exported-graph runner; the session is opened exactly like production."""
+def onnx_factory(common: tuple[Any, ...], model_path: Path | None = None) -> tuple[Any, Any, Any]:
+    """Exported-graph runner; the session is opened exactly like production.
+
+    ``model_path`` defaults to the fp32 export; the ``--fp16`` graph is
+    fed fp16 inputs (the session declares what it takes).
+    """
     import cv2
 
     from stageforge.reconstruction.onnx_support import open_onnx_session
 
     processor, rgb, height, width = common
-    session, _device = open_onnx_session(str(ONNX_MODEL))
+    target = ONNX_MODEL if model_path is None else model_path
+    session, _device = open_onnx_session(str(target))
     # get_providers() is what actually runs — the table must not lie.
     active = str(session.get_providers())
+    input_type = str(session.get_inputs()[0].type)
+    feed_dtype = np.float16 if input_type.endswith("float16") else np.float32
     holder: list[Any] = [session]
 
     def runner() -> np.ndarray:
         batch = processor(images=rgb, return_tensors="np")
-        pixel_values = np.asarray(batch["pixel_values"], dtype=np.float32)
+        pixel_values = np.asarray(batch["pixel_values"], dtype=feed_dtype)
         depth = np.asarray(
             holder[0].run(None, {"pixel_values": pixel_values})[0][0], dtype=np.float32
         )
@@ -114,7 +131,7 @@ def onnx_factory(common: tuple[Any, ...]) -> tuple[Any, Any, Any]:
         return normalise(depth)
 
     def describe(output: np.ndarray) -> str:
-        return f"providers={active} -> out {output.shape}"
+        return f"providers={active} in={input_type} -> out {output.shape}"
 
     def cleanup() -> None:
         holder.clear()

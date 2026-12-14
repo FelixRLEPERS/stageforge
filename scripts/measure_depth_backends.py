@@ -19,7 +19,13 @@ from time import perf_counter
 from typing import Any
 
 import numpy as np
-from _depth_backends import MODEL_ID, frame, hf_factory, onnx_factory
+from _depth_backends import (
+    MODEL_ID,
+    ONNX_FP16_MODEL,
+    frame,
+    hf_factory,
+    onnx_factory,
+)
 
 BUDGET_MS = 33.0
 
@@ -117,6 +123,14 @@ def main(argv: list[str] | None = None) -> int:
         att("torch.compile fp32", lambda: hf_factory(common, device, "compile")),
         att(f"onnx ({'cuda' if cuda else 'cpu'})", lambda: onnx_factory(common)),
     ]
+    if ONNX_FP16_MODEL.is_file():
+        # M3 optimisation: the half-precision graph, same session-opening path.
+        rows.append(
+            att(
+                f"onnx fp16 ({'cuda' if cuda else 'cpu'})",
+                lambda: onnx_factory(common, ONNX_FP16_MODEL),
+            )
+        )
 
     print(f"{'backend':<34}{'avg':>9}{'min':>9}{'max':>9}{'p95':>9}  shape")
     for row in rows:

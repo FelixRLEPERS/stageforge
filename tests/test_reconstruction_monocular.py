@@ -9,6 +9,7 @@ import pytest
 
 from stageforge.core.types import Frame
 from stageforge.reconstruction.monocular import (
+    DEFAULT_ONNX_FP16_PATH,
     DEFAULT_ONNX_PATH,
     ML_HINT,
     MonocularDepthProvider,
@@ -40,6 +41,10 @@ def _has_onnx() -> bool:
 
 requires_ml = pytest.mark.skipif(not _has_ml(), reason="requires [ml] extras")
 requires_onnx = pytest.mark.skipif(not _has_onnx(), reason="requires [ml,onnx-gpu] and export")
+requires_onnx_fp16 = pytest.mark.skipif(
+    not (_has_onnx() and Path(DEFAULT_ONNX_FP16_PATH).is_file()),
+    reason="requires [ml,onnx-gpu] and scripts/export_depth_onnx.py --fp16",
+)
 
 
 @requires_ml
@@ -164,3 +169,29 @@ def test_onnx_backend_matches_transformers() -> None:
     # Both are min-max normalised to [0, 1], so 5 % of the range is the bar.
     difference = float(np.abs(onnx_depth - hf_depth).max())
     assert difference <= 0.05, f"backends diverged by {difference:.4f}"
+
+
+@requires_onnx_fp16
+def test_onnx_fp16_graph_matches_fp32() -> None:
+    """The ``--fp16`` export must stay inside the fp16 drift tolerance.
+
+    Runs on CPU execution providers — the half-precision *weights* are
+    what is under test, not the CUDA kernel.
+    """
+    rng = np.random.default_rng(4)
+    frame = Frame(
+        timestamp_us=4,
+        camera_id="5D-IV",
+        width=924,
+        height=518,
+        data=rng.integers(0, 255, (518, 924, 3), dtype=np.uint8),
+    )
+    fp16_depth = (
+        MonocularDepthProvider(backend="onnx", onnx_path=DEFAULT_ONNX_FP16_PATH)
+        .depth_for(frame)
+        .data
+    )
+    fp32_depth = MonocularDepthProvider(backend="onnx").depth_for(frame).data
+    assert fp16_depth.shape == fp32_depth.shape
+    difference = float(np.abs(fp16_depth - fp32_depth).max())
+    assert difference <= 0.05, f"fp16 graph diverged by {difference:.4f}"

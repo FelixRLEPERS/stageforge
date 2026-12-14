@@ -49,6 +49,11 @@ reconstruction:
     model_id: "depth-anything/Depth-Anything-V2-Small-hf"
     near_is_high: true         # model polarity; output is normalised to 0=near
     precision: "fp16"          # fp16 needs CUDA (35.5 ms) | fp32; transformers path only
+    # M3 optimisation (CHANGELOG decision gate) when fp16 transformers misses
+    # the 33 ms budget — export once, then switch the backend to the graph:
+    #   python scripts/export_depth_onnx.py --fp16
+    # backend: "onnx"
+    # onnx_path: "models/depth_anything_v2_small_fp16.onnx"
 
 segmentation:
   depth_alpha:
