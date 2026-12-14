@@ -98,7 +98,7 @@ python scripts/bench_depth_stages.py --frames $StageFrames --warmup $StageWarmup
     Out-File -Append -Encoding utf8 "$LogDir\bench_depth_stages.log"
 Log "exit=$LASTEXITCODE bench_depth_stages done"
 
-Log "running fp16 drift smoke (smoke_fp16_drift.py; Phase 1 is torch-free)"
+Log "running fp16 drift smoke (smoke_fp16_drift.py; 3 phases, separate processes: torch -> ort -> compare)"
 python scripts/smoke_fp16_drift.py 2>&1 |
     Out-File -Append -Encoding utf8 "$LogDir\fp16_drift.log"
 Log "exit=$LASTEXITCODE smoke_fp16_drift done"
