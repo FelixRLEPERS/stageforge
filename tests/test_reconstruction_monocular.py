@@ -45,6 +45,41 @@ requires_onnx_fp16 = pytest.mark.skipif(
     not (_has_onnx() and Path(DEFAULT_ONNX_FP16_PATH).is_file()),
     reason="requires [ml,onnx-gpu] and scripts/export_depth_onnx.py --fp16",
 )
+# Tests pin the CPU execution provider: with an onnxruntime-gpu install the
+# auto path would pick CUDA, and the test suite must stay hermetic (no VRAM,
+# no driver, no competition with a running LLM server) whatever is installed.
+_CPU_EP = ("CPUExecutionProvider",)
+
+
+def test_hybrid_ort_install_is_detected() -> None:
+    """Both ORT distributions installed = the silent hybrid, fail loud.
+
+    ``pip install .[onnx,onnx-gpu]`` legally installs both (extras are
+    additive); the dev box really had this state on 2026-12-14 — a
+    CPU-only build under GPU metadata. pip check cannot see it.
+    """
+    from importlib.metadata import PackageNotFoundError
+
+    from stageforge.reconstruction.onnx_support import HYBRID_HINT, check_ort_install
+
+    def both_present(name: str) -> object:
+        return object()
+
+    with pytest.raises(RuntimeError, match="silent hybrid"):
+        check_ort_install(distribution=both_present)
+
+    def only_cpu(name: str) -> object:
+        if name == "onnxruntime-gpu":
+            raise PackageNotFoundError(name)
+        return object()
+
+    check_ort_install(distribution=only_cpu)  # must not raise
+
+    def neither(name: str) -> object:
+        raise PackageNotFoundError(name)
+
+    check_ort_install(distribution=neither)  # must not raise either
+    assert "pip uninstall -y onnxruntime onnxruntime-gpu" in HYBRID_HINT
 
 
 @requires_ml
@@ -131,7 +166,7 @@ def test_onnx_missing_model_points_at_export_script() -> None:
 @requires_onnx
 def test_onnx_output_shape() -> None:
     """518x294 in (16:9, divisible by 14) must come back (294, 518) float32."""
-    provider = MonocularDepthProvider(backend="onnx")
+    provider = MonocularDepthProvider(backend="onnx", onnx_providers=_CPU_EP)
     provider.calibrate()
     assert provider.is_ready is True
     frame = Frame(
@@ -159,7 +194,9 @@ def test_onnx_backend_matches_transformers() -> None:
         height=518,
         data=rng.integers(0, 255, (518, 924, 3), dtype=np.uint8),
     )
-    onnx_depth = MonocularDepthProvider(backend="onnx").depth_for(frame).data
+    onnx_depth = (
+        MonocularDepthProvider(backend="onnx", onnx_providers=_CPU_EP).depth_for(frame).data
+    )
     hf_depth = (
         MonocularDepthProvider(backend="transformers", device="cpu", precision="fp32")
         .depth_for(frame)
@@ -187,11 +224,15 @@ def test_onnx_fp16_graph_matches_fp32() -> None:
         data=rng.integers(0, 255, (518, 924, 3), dtype=np.uint8),
     )
     fp16_depth = (
-        MonocularDepthProvider(backend="onnx", onnx_path=DEFAULT_ONNX_FP16_PATH)
+        MonocularDepthProvider(
+            backend="onnx", onnx_path=DEFAULT_ONNX_FP16_PATH, onnx_providers=_CPU_EP
+        )
         .depth_for(frame)
         .data
     )
-    fp32_depth = MonocularDepthProvider(backend="onnx").depth_for(frame).data
+    fp32_depth = (
+        MonocularDepthProvider(backend="onnx", onnx_providers=_CPU_EP).depth_for(frame).data
+    )
     assert fp16_depth.shape == fp32_depth.shape
     difference = float(np.abs(fp16_depth - fp32_depth).max())
     assert difference <= 0.05, f"fp16 graph diverged by {difference:.4f}"

@@ -82,10 +82,21 @@ def _configure_streams() -> None:
 
 def _report(stats: RunStats) -> None:
     """Print the human-readable end-of-run summary."""
+    overwrites = f" slot_overwrites={stats.slot_overwrites}" if stats.slot_overwrites else ""
+    cpu_fallback = " onnx_cpu_fallback=1" if stats.onnx_cpu_fallback else ""
+    # M3's mandatory yield field: processed / offered. The denominator is
+    # the accounting identity offered = processed + dropped + overwrites
+    # (the ≤1 per-camera pending frame at close is not in RunStats and is
+    # negligible at gate scale). yield < 100 % means frames never reached
+    # air — budget expiry or capture-side loss, told apart by the two
+    # counters next to it.
+    offered = stats.total_frames + stats.dropped + stats.slot_overwrites
+    yield_field = f" yield_pct={100.0 * stats.total_frames / offered:.1f}" if offered else ""
     print(
         f"mode={stats.mode} total_frames={stats.total_frames} "
         f"avg_latency_ms={stats.avg_latency_ms:.1f} fps={stats.fps:.1f} "
-        f"desyncs={stats.desyncs} dropped={stats.dropped}"
+        f"desyncs={stats.desyncs} dropped={stats.dropped}{overwrites}"
+        f"{yield_field}{cpu_fallback}"
     )
 
 

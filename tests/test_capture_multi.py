@@ -150,3 +150,66 @@ def test_threaded_close_stops_readers_and_is_safe_twice() -> None:
     multi.close()
     assert not multi._threads  # joined and cleared
     assert all(source.closes >= 1 for source in sources)
+
+
+def test_slot_overwrites_count_capture_side_loss() -> None:
+    """A producer outrunning the consumer must surface as slot overwrites.
+
+    Capture-side loss ("can't keep up") is a different cause from the
+    pipeline's latency-budget drops, and the M3 gate judges the two
+    separately — so the counter has to exist and count.
+    """
+    source = FakeSource("fast")
+    multi = _multi(source, threaded=True, fps=2000)  # 0.5 ms pace
+    assert multi.slot_overwrites == 0  # no slots before open()
+    multi.open()
+    try:
+        deadline = time.monotonic() + 10.0
+        while source.reads < 15 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert source.reads >= 15, "reader thread did not deliver frames"
+        multi.read_round()
+        # 15 puts, one take: everything but the newest was overwritten.
+        assert multi.slot_overwrites >= 13
+    finally:
+        multi.close()
+
+
+def test_direct_mode_has_no_slot_overwrites() -> None:
+    """The direct path has no slots — the metric is defined as zero there."""
+    multi = _multi(FakeSource("a"))
+    multi.open()
+    try:
+        multi.read_round()
+        assert multi.slot_overwrites == 0
+        assert multi.offered_captures == 0
+        assert multi.taken_frames == 0
+    finally:
+        multi.close()
+
+
+def test_slot_accounting_conserves_frames() -> None:
+    """The M3 accounting identity: offered == overwrites + taken + pending.
+
+    ``pending`` is the last unconsumed frame per slot at close (0..1 per
+    camera). A plumbing error in any of the three counters breaks this
+    identity and would otherwise surface only on the rig, where the gate
+    threshold (0.1 % of ~1800 offered frames ≈ 1.8 frames) is decided by
+    exactly these counts.
+    """
+    source = FakeSource("fast")
+    multi = _multi(source, threaded=True, fps=2000)
+    multi.open()
+    try:
+        deadline = time.monotonic() + 10.0
+        while source.reads < 15 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        for _ in range(3):
+            multi.read_round()
+    finally:
+        multi.close()
+    pending = multi.offered_captures - multi.slot_overwrites - multi.taken_frames
+    assert multi.taken_frames == 3  # three rounds, one frame each
+    assert 0 <= pending <= 1  # one camera: at most the last frame in the slot
+    assert multi.offered_captures == multi.slot_overwrites + multi.taken_frames + pending
+    assert multi.slot_overwrites > 0  # the stress pace really lost frames

@@ -58,6 +58,11 @@ ndi = [
 # ONNX runtime for the monocular depth backend: export once with
 # scripts/export_depth_onnx.py, then select backend: onnx (ADR-worthy
 # only if the default ever changes; today it is an opt-in).
+# CONFLICT RULE: `onnx` and `onnx-gpu` both install the same `onnxruntime`
+# module — installing BOTH leaves a hybrid (the last installer's files,
+# both distributions' metadata) and silently yields a CPU-only build.
+# Pick exactly one; on a CUDA machine use `onnx-gpu` (2026-12-14 audit:
+# the dev box had both and ran CPU).
 onnx = [
   "onnxruntime>=1.16",
   "onnx",

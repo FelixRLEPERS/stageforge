@@ -184,6 +184,195 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   slower than the customer's RTX box — retune with the
   `PERF_BUDGET_MS` repository variable) and uploads the profile table
   as an artifact on every run.
+- **Audit follow-ups (2026-12-14 review)**:
+  - `pipeline.latency_budget_ms` — fps-independent primary budget key
+    (the frames key converts through `camera.fps` and silently changed
+    meaning at 60 fps); tests cover precedence, fps-independence and
+    the off switch.
+  - M3 gate **pre-registered** in `docs/canon-test-checklist.md`:
+    p95 ≤ 33 ms AND dropped < 0.1 % sustained, protocol v2 (n ≥ 600,
+    warmup ≥ 60), optimisation ladder in order of cheapness. Bench
+    tables now print p50/p95/p99/std and the stage bench prints the
+    per-iteration total distribution — the average is no longer the
+    number a gate can hide behind.
+  - `onnx_providers` parameter (`MonocularDepthProvider` /
+    `open_onnx_session`): tests pin `CPUExecutionProvider` so an
+    onnxruntime-gpu install can never drag a CUDA context into pytest
+    next to a running LLM server; production keeps CUDA-when-available.
+  - `torch.compile` canary (`tests/test_torch_compile_canary.py`):
+    xfail while transformers 5.x Dynamo is broken, XPASS when upstream
+    fixes it — "deferred" cannot silently become "forgotten".
+  - Doc-promise contract test (`tests/test_doc_env_promises.py`): every
+    `STAGEFORGE_*` variable promised in docs 09/10 must exist in
+    `src/` or `godot/` — the CONFIG/LOG_LEVEL/FAKE_INPUT drift class
+    cannot return silently.
+  - `docs/10`: epistemic labelling (MEASURED/DERIVED/ARGUED), coverage
+    ratchet rule, mypy-debt timebox, autonomous-audit self-review
+    checklist.
+- **Audit review follow-ups (same day, second pass)**:
+  - **Drop causes separated**: `_LatestSlot.overwrites` counts
+    capture-side loss (frames replaced before the consumer took them);
+    `RunStats.slot_overwrites` reports it next to the latency-budget
+    `dropped`. The M3 gate now judges the two rates separately with an
+    operational definition (denominator = offered frames, 60 s sustained
+    window after a 10 s warmup). Tests: overwrite counting under a fast
+    producer, zero in direct mode.
+  - **Timing method is part of the M3 gate** (checklist): p95 ≤ 33 ms is
+    the production call-line with terminal sync; stage-sum distributions
+    are diagnostic only (×1.47 host-sync inflation).
+  - **ONNX smoke tiers pre-registered before measuring**: Tier A
+    drop-in (p95 ≤ 33 ms), Tier B degraded (≤ 66 ms + documented policy),
+    Tier C = R3 stays open; fp16 drift re-checked on the CUDA EP.
+  - Canary is now `xfail(strict=True)` — the upstream Dynamo fix must
+    break CI and force the marker's removal, not pass silently as XPASS.
+  - **Fail-loud ONNX CPU fallback**: when the auto provider path lands
+    on CPU (measured ×26 slower), the provider logs an ERROR naming the
+    cause and the fix; an explicitly pinned CPU (tests) stays quiet.
+  - `pyproject.toml` documents the `onnx` / `onnx-gpu` extras conflict
+    (both install one module; installing both yields a silent hybrid —
+    the dev box's exact state, found 2026-12-14).
+  - `camera.fps` contract for the frames-key budget: source is always
+    the config key, default/fallback 30 when absent or 0, continuous
+    division (no rounding step); edge test added.
+  - Doc-promise contract test extended to the reverse direction: every
+    `STAGEFORGE_*` the code reads must be documented somewhere.
+  - M5 checklist requires per-frame capture→sink timestamps in the raw
+    log — precondition for the future metrics endpoint.
+- **Audit review, third pass (pre-session fixes)**:
+  - **M3 gate formula revised after the counter split**: the gate is
+    `p95 ≤ 33 ms AND slot_overwrites/offered < 0.1 %` (throughput
+    signal); latency-budget expiry is reported with its own denominator
+    `dropped / (processed + dropped)`. Timing p95 and drop rates share
+    one 60 s sustained window (10 s warmup excluded); the rig
+    denominator is the real capture cadence (29.97 ≠ 30), not the
+    configured fps.
+  - **Hybrid-ORT guard** (`check_ort_install` in `onnx_support.py`):
+    both `onnxruntime` and `onnxruntime-gpu` dist-info present →
+    RuntimeError with the reinstall protocol. pip cannot prevent this
+    (extras are additive) and `pip check` cannot see it (names differ);
+    the dev box's measured state proves the trap. Tests: both / one /
+    neither.
+  - **DLL resolution lives in the production backend**, not only the
+    smoke: `open_onnx_session` tries `onnxruntime.preload_dlls()` (ORT
+    ≥ 1.21) when the CUDA EP is selected, keeps the torch/lib PATH fix,
+    and logs which mechanisms are active.
+  - **`RunStats.onnx_cpu_fallback`** (+ `MonocularDepthProvider.cpu_fallback`,
+    report field `onnx_cpu_fallback=1`): Tier C of the smoke gate is
+    detected by machine, not by reading logs. Tests cover flag plumbing
+    and the default-false path.
+  - **Drift metric named in the smoke pre-registration**: max abs
+    difference of min-max normalised [0,1] maps, same fixed input as
+    `test_onnx_fp16_graph_matches_fp32` (seed 4, 924×518), tolerance
+    0.05 — CPU and GPU numbers comparable by construction.
+  - **Nightly full-env canary job** (`perf.yml`): the main CI installs
+    `[dev]` only, so the strict-xfail tripwire would never fire there;
+    the canary now runs nightly with `[dev,ml]` (CPU torch is enough —
+    the test exercises the Dynamo trace, not CUDA kernels).
+  - M5: per-frame t0 is the **host-receipt** moment (monotonic), never
+    the sensor timestamp — Phase 2's glass-to-glass needs the base.
+- **Audit review, fourth pass (pre-push)**:
+  - **Conservation identity** for the M3 accounting: `_LatestSlot` now
+    counts `puts`/`taken` alongside `overwrites`;
+    `offered_captures == slot_overwrites + taken + pending` is asserted
+    in `test_capture_multi.py` — a plumbing error in any counter breaks
+    it instead of surfacing only on the rig, where the gate threshold
+    (0.1 % of ~1800 offered frames ≈ 1.8 frames per minute) is decided
+    by exactly these counts. Window arithmetic stated in the checklist:
+    attribute by frame t0, finalize after draining in-flight frames.
+  - **`yield_pct = processed/offered`** is a mandatory M3 report field
+    (run summary prints it) with a pre-registered sanity threshold of
+    ≥ 99 %: closes the slot-counter gate's blind spot (tiny latency
+    budget → everything expires at dequeue, overwrites ≈ 0, gate passes
+    on an empty output) and exposes p95 survivorship.
+  - **Canary CPU-equivalence MEASURED**: with `CUDA_VISIBLE_DEVICES=''`
+    the trace raises the identical `InternalTorchDynamoError`
+    (`torch.compiler.is_exporting` AttributeError) in ~1 s instead of
+    the ~27 min the CUDA path needs. The test pins CPU (fast on dev
+    machines, same failure class nightly) and pins
+    `raises=InternalTorchDynamoError` — a *different* Dynamo failure
+    must not silently satisfy the marker.
+  - **fp16 drift baseline re-measured on the named metric** (raw max
+    abs vs fp32 torch, fixed seed-4 924×518 input): CPU 0.0037
+    (normalised 0.0013). The historical 0.0078 was the export script's
+    own gradient input — the GPU figure is compared against 0.0037.
+    Drift caveat recorded: per-map min-max absorbs affine drift, the
+    raw metric is the shape-sensitive one.
+  - **Hybrid-hint protocol extended**: orphan cleanup must remove
+    `onnxruntime*.dist-info` too, or the guard fires a false hybrid
+    after a reinstall.
+  - Smoke script gains a GPU clock/temperature sampler (the baseline
+    run recorded none — p95 regressions could not be attributed to
+    thermal states) and a pre-registered drift re-check step that goes
+    through `open_onnx_session` and asserts `get_providers()[0]`.
+- **Audit review, fifth pass (final pre-push)**:
+  - **Canary pins the bug, not just the class**: the body asserts the
+    exception message carries `is_exporting` before `pytest.xfail()` —
+    `InternalTorchDynamoError` is a wide wrapper, and a *different*
+    Dynamo bug of the same class now fails the test instead of keeping
+    the marker green (an AssertionError is not in `raises=`).
+  - **Drift: one primary metric** — raw max-abs; tolerance 0.05 applies
+    to it, the normalised figure is diagnostic-only in the report (no
+    post-hoc metric selection).
+  - **yield sanity has a consequence**: < 99 % over the sustained
+    window → M3 is not closed even if p95 and the slot rate pass;
+    investigate the budget policy and the tail first.
+  - **RunStats/capture composition test**: threaded two-camera chain,
+    `offered == overwrites + taken + pending` plus
+    `processed + dropped + slot_overwrites <= offered` — a mis-wired
+    counter breaks here, not only on the rig.
+  - Smoke diagnostic (not in the gate): ONNX-GPU vs transformers-fp16
+    raw max-abs on the same input — the "depth jump" a backend
+    config-switch would introduce. **Computed post-normalise** (the
+    slice compositing sees): an affine difference cannot mask or
+    exaggerate the jump; raw printed as context only.
+  - **Smoke execution order is part of attribution**: the EP assert and
+    mini-timing run before the first `import torch` in the process —
+    otherwise torch loads the CUDA/cuDNN DLLs first and the assert
+    passes regardless of `preload_dlls`, leaving "which mechanism
+    worked" DERIVED. MEASURED causality would need an isolated
+    subprocess (no torch, no PATH fix); the smoke requires the order.
+    Phase 1 logs `"torch" in sys.modules` at the EP assert, so
+    "EP registered before torch" is MEASURED from the artefact.
+  - **Smoke tooling versioned in the repo**: `scripts/smoke_fp16_drift.py`
+    + `scripts/gpu-bench-ortgpu.ps1` (were `%TEMP%` one-offs — a gate
+    artefact you cannot re-run from the tag breaks the reproducibility
+    discipline the bundle/inventory exist for). docs/10 documents the
+    re-run command and the required smoke-report fields.
+  - Key-precedence third case pinned by test: neither budget key
+    configured → the 4-frame default applies (was comment-only).
+    Ages injected synthetically via frame timestamps with wide margins
+    (no sleeps), so the test cannot flip under CI load.
+  - **Pre-flight GPU-idle assertion** in `gpu-bench-ortgpu.ps1` before
+    Phase 1: `nvidia-smi --query-compute-apps` empty + VRAM under
+    threshold, abort on a dirty GPU — "killed :8090" is not "GPU free";
+    the measurement's cleanliness is MEASURED from the artefact, not
+    DERIVED from the kill. The universal guard (nvidia-smi) is separate
+    from the machine-specific kill/restart.
+  - Smoke re-run documented with its presuppose: clean checkout runs
+    `export_depth_onnx.py --fp16` first (`models/` is gitignored), so
+    the smoke is re-runnable from the tag.
+  - **Smoke split into separate processes** (`smoke_fp16_drift.py`
+    phases torch → ort → compare, `.npy` hand-off under `out/`):
+    cuDNN DLL names carry the cuDNN-major, not the CUDA-major — torch
+    cu124 and the cu13-flavoured ORT 1.31.1 extras (PyPI has no cu12
+    variant of 1.31.1; the wheel ships zero CUDA DLLs) both ship
+    `cudnn64_9.dll`, and `LoadLibrary` resolves by base name, so a
+    single process would bind torch to whichever cuDNN loaded first.
+    Separate processes make the collision structurally impossible and
+    turn the ORT process's `"torch" in sys.modules == False` at the EP
+    assert into a MEASURED fact. The fixed input is a frozen `.npy`
+    fixture, so the numpy version cannot move the input stream; the
+    input hash before/after the install stays a report artefact.
+  - **`measure_depth_backends.py --only <substring>`** (repeatable;
+    default = every row, audit reproduction unchanged): the ORT smoke
+    passes a subset — transformers fp16 + onnx rows at the protocol's
+    n ≥ 600 / warmup ≥ 60 — and excludes torch.compile (CUDA trace
+    costs ~27 min to a known `InternalTorchDynamoError`; the CPU canary
+    covers the upstream retest, and paying it would preheat the GPU
+    before the ORT timings), transformers fp32 and CPU onnx rows
+    (already MEASURED in the audit). Exclusions and reasons are a
+    required smoke-report field. The filter runs before any factory is
+    built, so excluded rows cost nothing.
 
 ### Proposed — waiting for Canon measurements (not implemented)
 

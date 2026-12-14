@@ -12,10 +12,13 @@
 mode: monocular
 
 pipeline:
-  latency_budget_frames: 4   # a frame older than this many camera frames
-                             # (4 / 30 fps ~= 133 ms) is dropped and counted
-                             # in RunStats.dropped instead of reaching air;
-                             # 0 or negative disables the check
+  latency_budget_ms: 133    # primary key, fps-independent: a frame older
+                            # than this many milliseconds is dropped and
+                            # counted in RunStats.dropped instead of
+                            # reaching air; 0 or negative disables.
+                            # (4 frames @ 30 fps == 133 ms; the older
+                            # latency_budget_frames key converts through
+                            # camera.fps and loses when this one is set)
 
 camera:
   num_cameras: 2

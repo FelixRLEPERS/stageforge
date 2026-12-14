@@ -28,10 +28,13 @@ calibration:
 
 ```yaml
 pipeline:
-  latency_budget_frames: 4     # a frame older than this many camera frames
-                               # (4 / 30 fps ≈ 133 ms) is dropped and counted
-                               # in RunStats.dropped instead of reaching air;
-                               # 0 or negative disables the check
+  latency_budget_ms: 133     # primary key, fps-independent: a frame older
+                             # than this many milliseconds is dropped and
+                             # counted in RunStats.dropped instead of
+                             # reaching air; 0 or negative disables.
+  # latency_budget_frames: 4 # older key — converted through camera.fps
+  #                          # (4 / 30 fps = 133 ms); loses when
+  #                          # latency_budget_ms is set
 ```
 
 `enabled: false` compiles to an identity function, so an absent or
@@ -218,7 +221,10 @@ python -m stageforge.orchestrator
 ```
 
 Every run ends with a summary line (`dropped` counts frames the latency
-budget rejected, see `pipeline.latency_budget_frames`):
+budget rejected, see `pipeline.latency_budget_ms`; threaded runs append
+`slot_overwrites` — capture-side loss in the latest-wins slots; a run
+whose depth landed on the CPU ONNX provider appends
+`onnx_cpu_fallback=1`):
 
 ```
 mode=synthetic total_frames=3 avg_latency_ms=41.2 fps=24.3 desyncs=0 dropped=0

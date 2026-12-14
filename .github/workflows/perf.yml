@@ -42,3 +42,28 @@ jobs:
         with:
           name: perf-profile
           path: perf-profile.txt
+
+  # The main CI job installs [dev] only — torch/transformers are absent,
+  # so the torch.compile canary would skip there and its strict-xfail
+  # enforcement would never fire. This nightly job runs with the full ML
+  # stack: broken upstream = xfail (green); upstream fixed = strict XPASS
+  # fails the job and forces removing the marker. CPU torch from PyPI is
+  # fine — the canary tests the Dynamo trace, not CUDA kernels.
+  canary:
+    name: full-env canary (torch.compile xfail tripwire)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install package with dev + ml extras
+        run: python -m pip install -e ".[dev,ml]"
+
+      - name: Run the torch.compile canary
+        run: pytest tests/test_torch_compile_canary.py -v

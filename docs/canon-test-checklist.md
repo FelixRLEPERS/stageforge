@@ -67,19 +67,137 @@ the blocking `read()` calls and destroy the skew being measured).
 ### M3 — depth inference on the *client* machine
 
 ```powershell
-python scripts/measure_depth_backends.py --frames 20 --warmup 5
+python scripts/measure_depth_backends.py --frames 600 --warmup 60
 ```
+
+Protocol v2 (pre-registered 2026-12-14 after the audit): **n ≥ 600 measured
+frames with ≥ 60 warm-up** — the 20-frame runs that produced the 2026-12-14
+table are a smoke test, not a gate: at n=20, p95 is effectively the
+second-largest sample and its confidence interval is huge. Where the script
+cannot run 600 frames in reasonable time (CPU onnx rows at ~1 s each),
+record the reduced n **and label it** — a number without its n is not a
+measurement.
 
 The 35.5 ms figure in `CHANGELOG.md` and the `precision: "fp16"` comment in
 `configs/dev.yaml` were measured on a **GeForce RTX 3080 Ti** — the customer
 rig is a different GPU, so re-measure here before trusting any budget claim.
 
-- [ ] Record ms per backend that the machine can run (fp16 / fp32 / onnx).
-- [ ] **Decision gate:** if `depth.predict` on this machine is also
-      **> 33 ms**, switch to the planned optimisation — fp16 ONNX export
-      (`python scripts/export_depth_onnx.py`) plus moving the bicubic
-      upsample onto the GPU path. Both are *proposed, not implemented*
-      (see `CHANGELOG.md`); if the rig comes in ≤ 33 ms, do nothing.
+- [ ] Record the full distribution per backend (avg / p50 / p95 / p99 / std —
+       the table prints them).
+- [ ] **Timing method is part of the gate:** the p95 figure is the
+       *production call-line* with terminal synchronisation — exactly what
+       `measure_depth_backends.py` times (the 31.83 ms of 2026-12-14). The
+       stage bench's per-iteration total distribution is diagnostic only:
+       per-stage host-sync timing inflated the stage sum ×1.47 against the
+       call-line, so a stage-sum number must never be compared to the gate.
+- [ ] **Dropped-rate, operationally defined.** Two causes, two counters —
+       never conflate them:
+      - `slot_overwrites` (RunStats, threaded capture only): capture-side
+        loss — the reader produced frames the consumer never took. This
+        is the **throughput signal the gate judges**: the pipeline cannot
+        keep up. Rate = `slot_overwrites / offered_captures`, where
+        offered = frames the sources actually delivered (on the rig that
+        is the real cadence, e.g. 29.97 fps — never the configured 30).
+      - `dropped` (RunStats): latency-budget expiry — the frame reached a
+        round but was too old to process. A policy/stall signal, reported
+        alongside with its own denominator: `dropped / (processed +
+        dropped)` (frames offered to the pipeline, dequeued).
+      Sustained window: **60 s after a 10 s warmup, warmup excluded** —
+      and the p95 latency statistic is computed **over the same window**,
+      so the timing and drop figures describe one run, not two.
+- [ ] **Window arithmetic, stated before measuring:** 60 s × 30 fps ≈
+      1800 offered → 0.1 % = 1.8 frames, i.e. the gate is effectively
+      "≤ 1 overwrite per minute" — the window boundary decides outcomes
+      at this scale. Attribute every counter to the frame's t0
+      (host-receipt), and finalize the accounting **after draining the
+      in-flight frames** (≤ 2 frames, ~100 ms), not at the window edge.
+      Conservation identity (asserted in `test_capture_multi.py`):
+      `offered == slot_overwrites + taken + pending` — a plumbing error
+      in any counter breaks it and would otherwise surface only on the rig.
+- [ ] **`yield = processed / offered` is a mandatory M3 report field**
+      (the run summary prints `yield_pct`). Blind spot of the
+      slot-counter gate: a small latency budget expires everything at
+      dequeue while overwrites ≈ 0 — the gate would pass on an empty
+      output. Sanity threshold, pre-registered: **yield ≥ 99 %** over the
+      sustained window; below it, investigate the budget policy before
+      believing any p95. (Also: the p95 is computed over *surviving*
+      frames — survivorship; yield is what exposes that.)
+      **Consequence of a sanity fail (pre-registered):** yield < 99 %
+      over the sustained window → **M3 is not closed**, even if p95 and
+      the slot rate pass the gate. Investigate the latency-budget
+      policy and the tail (what expired at dequeue, and why) before any
+      verdict — a gate passed on a starved output is not a pass.
+- [ ] **Decision gate (pre-registered, formula revised 2026-12-14 after
+       the counter split):** the budget is met only when
+       **p95 ≤ 33 ms AND slot_overwrites/offered < 0.1 % over the
+       sustained window** — not the average. Rationale: at ~95 % frame
+       utilisation the tail, not the mean, decides whether frames reach
+       air; and after the split the throughput signal is the slot
+       counter, while expiry indictments belong to the budget policy,
+       not to the machine. If the gate fails, the
+       optimisation ladder runs in order of cheapness, each step only after
+       a *measured* win: (1) fp16 ONNX graph — `python scripts/export_depth_onnx.py
+       --fp16`, one config switch (`backend: "onnx"`, needs onnxruntime-gpu);
+       (2) host-side stage cuts — `bench_depth_stages.py` shows processor +
+       normalise + to_host ≈ half the stage sum (CUDA-events instrumentation,
+       not host-sync timing, before trusting the split); (3) stage
+       pipelining (pre-process N+1 during forward N); (4) channels_last /
+       CUDA graphs. If the rig comes in under the gate, do nothing.
+- [ ] **ONNX smoke criteria (pre-registered 2026-12-14, before measuring):**
+      **Pre-flight: the GPU idle assertion runs before Phase 1** —
+      `nvidia-smi --query-compute-apps` empty and VRAM under threshold,
+      abort on a dirty GPU. "Killed :8090" is not "GPU free": the
+      measurement's cleanliness is MEASURED from the artefact, not
+      DERIVED from the fact of a kill.
+      The smoke runs **through `open_onnx_session`** (the measure/bench
+      scripts do — so the hybrid guard and the DLL-preload path are
+      covered by the smoke route, not just by unit tests), a session
+      whose `get_providers()[0]` is `CUDAExecutionProvider`, 10–20
+      inferences at 1920×1080. The log must record **actions and
+      results**: preload_dlls called (+outcome), torch/lib added to PATH
+      (+was-it-already-there), CUDA EP registered, final providers list —
+      "preload was what worked" is DERIVED until proven by an isolated
+      run with the PATH fix disabled. **Execution order is part of the
+      attribution**: the EP assert and the mini-timing run *before* the
+      first `import torch` in the process — and the smoke takes this to
+      its structural end: the ORT side and the torch side run in
+      **separate processes** (`.npy` hand-off under `out/`), because
+      cuDNN DLL names carry the cuDNN-major, not the CUDA-major — torch
+      cu124 and the cu13-flavoured ORT extras both ship
+      `cudnn64_9.dll`, and `LoadLibrary` resolves by base name, so one
+      process would bind torch to whichever cuDNN loaded first. The
+      ORT process logs `"torch" in sys.modules == False` at the EP
+      assert — MEASURED, not DERIVED. Verdict:
+      **Tier A (drop-in fallback): p95 ≤ 33 ms. Tier B (degraded
+      fallback): p95 ≤ 66 ms plus a documented degradation policy.
+      Tier C (CPU EP or worse): R3 stays open** — a fallback that exists
+      only on paper is not a fallback. Also re-check the fp16 graph drift
+      **on the CUDA EP** against the fp32-torch reference. **Drift
+      metric, named before measuring:** max absolute difference of the
+      raw `predicted_depth` (unnormalised) — the same metric that
+      produced the historical 0.0078 in `export_depth_onnx.py --fp16`
+      — on the fixed input `test_onnx_fp16_graph_matches_fp32` uses
+      (seed 4, 924×518 random BGR frame), reference = fp32 torch model
+      on the same input, tolerance 0.05. Caveat: a per-map min-max
+      normalisation (the production path) absorbs affine drift
+      (gain/offset), so the raw metric is the shape-sensitive one and is
+      the one consistent with `normalise_depth`; revisit if a
+      metric-depth path is ever added. **Primary metric is raw max-abs —
+      the single pre-registered figure**: tolerance 0.05 applies to the
+      raw value, the normalised number is diagnostic-only in the report
+      (no post-hoc metric selection). Dropped-rate is **N/A**
+      in the smoke (no capture loop) — that field belongs to M3 on the rig.
+      **CPU baseline re-measured 2026-12-14** (same metric, same fixed
+      input): raw max-abs 0.0037 (normalised 0.0013), fp32 reference
+      range [1.66, 4.52]. The historical 0.0078 came from the export
+      script's own gradient input (1920×1080), a different input — both
+      sit far under the 0.05 tolerance. The GPU-vs-torch figure must be
+      compared against 0.0037, not 0.0078: same input, same metric.
+      The **depth-jump diagnostic** (ONNX-GPU vs transformers-fp16, not
+      in the gate) is computed on the slice the compositing sees —
+      per-map min-max **post-normalise** — so an affine scale/offset
+      difference cannot mask or exaggerate the jump; the raw figure is
+      printed as context only.
 
 ### M4 — per-stage budget profile
 
@@ -110,18 +228,33 @@ python -m stageforge.orchestrator --config configs/dev.yaml --record-raw --frame
 The last line of stdout is the run summary:
 
 ```
-mode=… total_frames=300 avg_latency_ms=… fps=… desyncs=…
+mode=… total_frames=300 avg_latency_ms=… fps=… desyncs=… dropped=…
 ```
 
-- [ ] Record `avg_latency_ms`, `fps`, `desyncs` verbatim, and keep
-      `out/canon_run.log`.
+- [ ] Record `avg_latency_ms`, `fps`, `desyncs`, `dropped`,
+      `slot_overwrites` verbatim, and keep `out/canon_run.log`.
+- [ ] **Dropped-rate < 0.1 % sustained** is part of the M3 gate (see
+       above): `dropped / (processed + dropped)`; `slot_overwrites`
+       reported alongside (capture-side cause, judged separately).
+- [ ] **Per-frame timestamps into the raw log** (capture→sink), not only
+       summary tables: the manifest carries the capture-side
+       `timestamp_us`; extend the run log (or the manifest) with the
+       sink-side time per frame. **t0 is the host-receipt moment** —
+       `time.monotonic()`/`perf_counter` at capture delivery, never the
+       sensor timestamp — otherwise Phase 2's glass-to-glass measurement
+       has no comparable base. This is the precondition for the future
+       metrics endpoint being "transport over data already collected" —
+       without it, the first rig run would have to be repeated to get
+       per-frame data.
 
-!!! note "Logging verbosity is not configurable yet"
+!!! note "Logging verbosity: env var yes, config key no"
     `logging: {level: …}` exists in `configs/dev.yaml` but is **not read
-    by the pipeline** (proposed, not implemented) — with loguru 0.7.3
-    installed, DEBUG lines go to stderr regardless. Redirect stderr to a
-    file (`2> …`) as above so the summary stays readable; do not add a
-    config key expecting it to do something.
+    by the pipeline** (proposed, not implemented). `STAGEFORGE_LOG_LEVEL`
+    (env) *is* read since the 2026-12-14 audit — unknown values warn and
+    keep the current level. With loguru 0.7.3 installed, DEBUG lines go to
+    stderr regardless; redirect stderr to a file (`2> …`) as above so the
+    summary stays readable; do not add a config key expecting it to do
+    something.
 
 ## 3. Success criteria (Phase 1 / P01–P02)
 

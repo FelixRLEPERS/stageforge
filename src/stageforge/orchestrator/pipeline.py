@@ -88,6 +88,8 @@ class RunStats:
     fps: float
     desyncs: int
     dropped: int = 0
+    slot_overwrites: int = 0
+    onnx_cpu_fallback: bool = False
 
 
 class StageForgePipeline:
@@ -177,6 +179,12 @@ class StageForgePipeline:
             fps=processed / elapsed,
             desyncs=chain.desyncs,
             dropped=dropped,
+            # Capture-side loss (latest-wins slots), a different cause from
+            # the latency-budget drops above — the M3 gate judges both.
+            slot_overwrites=int(getattr(chain.capture, "slot_overwrites", 0)),
+            # Machine-detectable Tier C of the ONNX smoke gate: the depth
+            # layer landed on the CPU execution provider (~26x slower).
+            onnx_cpu_fallback=bool(getattr(chain.depth, "cpu_fallback", False)),
         )
         logger.info(
             f"run complete: mode={stats.mode} total_frames={stats.total_frames} "
@@ -190,12 +198,21 @@ class StageForgePipeline:
         self._running = False
 
     def _latency_budget_s(self) -> float | None:
-        """Budget in seconds from ``pipeline.latency_budget_frames``; None = off.
+        """Budget in seconds; None = off.
 
-        ``0`` (or negative) disables the check; absent means the documented
-        default of :data:`DEFAULT_LATENCY_BUDGET_FRAMES`.
+        ``pipeline.latency_budget_ms`` (milliseconds) is the primary key —
+        fps-independent, so changing ``camera.fps`` never silently changes
+        the budget. ``pipeline.latency_budget_frames`` (the older key) is
+        converted through ``camera.fps`` and only consulted when the ms key
+        is absent. ``0`` (or negative) disables the check; neither key
+        present means the documented default of
+        :data:`DEFAULT_LATENCY_BUDGET_FRAMES`.
         """
         pipeline_cfg = mapping(self._config, "pipeline")
+        budget_ms = pipeline_cfg.get("latency_budget_ms")
+        if budget_ms is not None:
+            ms = float(budget_ms)
+            return None if ms <= 0 else ms / 1000.0
         budget_frames = int(
             pipeline_cfg.get("latency_budget_frames", DEFAULT_LATENCY_BUDGET_FRAMES)
         )

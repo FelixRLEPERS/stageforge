@@ -151,13 +151,25 @@ def _attempt(label: str, factory: Any, warmup: int, frames: int) -> dict[str, li
 
 
 def _print_row(label: str, stages: dict[str, list[float]]) -> float:
-    """Print one stage row; returns the summed average in ms."""
+    """Print one stage row plus the per-iteration total distribution; returns the summed average."""
     if not stages:
         return float("inf")
     means = {name: float(np.mean(values)) for name, values in stages.items() if values}
     cells = "".join(f"{means.get(name, 0.0):9.2f}" for name in STAGE_NAMES)
     total = sum(means.values())
     print(f"  {label:<28}{cells}{total:9.2f}")
+    # Per-iteration totals: the stages run in lockstep, so summing the
+    # parallel lists gives one duration per frame — the distribution the
+    # M3 gate (p95, dropped-rate) is actually judged on, not the mean.
+    lengths = [len(values) for values in stages.values() if values]
+    if lengths and min(lengths) > 1:
+        rows = min(lengths)
+        sums = np.sum([stages[name][:rows] for name in STAGE_NAMES if stages[name]], axis=0)
+        print(
+            f"  {'  totals p50/p95/p99/std':<28}"
+            f"{np.percentile(sums, 50):9.2f}{np.percentile(sums, 95):9.2f}"
+            f"{np.percentile(sums, 99):9.2f}{float(np.std(sums)):9.2f}"
+        )
     return total
 
 

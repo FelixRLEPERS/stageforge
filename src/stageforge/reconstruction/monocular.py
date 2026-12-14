@@ -51,6 +51,7 @@ class MonocularDepthProvider(DepthProvider):
         backend: str = "transformers",
         onnx_path: str = DEFAULT_ONNX_PATH,
         precision: str = "fp16",
+        onnx_providers: tuple[str, ...] | None = None,
     ) -> None:
         if backend not in BACKENDS:
             raise ValueError(f"unknown backend {backend!r}, expected one of {BACKENDS}")
@@ -62,6 +63,7 @@ class MonocularDepthProvider(DepthProvider):
         self._backend = backend
         self._onnx_path = onnx_path
         self._precision = precision
+        self._onnx_providers = onnx_providers
         self._processor: Any = None
         self._model: Any = None
         self._session: Any = None
@@ -81,6 +83,16 @@ class MonocularDepthProvider(DepthProvider):
     def precision(self) -> str:
         """Weights precision for the transformers path (ONNX is fixed at export)."""
         return self._precision
+
+    @property
+    def cpu_fallback(self) -> bool:
+        """True when the onnx backend ended up on the CPU execution provider.
+
+        The pipeline surfaces this as ``RunStats.onnx_cpu_fallback`` so the
+        smoke's Tier-C verdict (docs/canon-test-checklist.md) is detected
+        by machine, not by reading logs.
+        """
+        return self._backend == "onnx" and self._runtime_device == "cpu"
 
     @property
     def runtime_device(self) -> str:
@@ -147,7 +159,20 @@ class MonocularDepthProvider(DepthProvider):
 
     def _load_onnx(self) -> None:
         """Open the exported graph; extras, file and DLL quirks explain themselves."""
-        self._session, self._runtime_device = open_onnx_session(self._onnx_path)
+        self._session, self._runtime_device = open_onnx_session(
+            self._onnx_path, self._onnx_providers
+        )
+        if self._runtime_device == "cpu" and self._onnx_providers is None:
+            # Fail loud, not silent: a CPU execution provider on the onnx
+            # backend measured 834 ms vs 31.8 ms for transformers fp16
+            # (2026-12-14, x26) — the fallback is real but ruinous, so it
+            # must never pass without a log line. An explicitly pinned
+            # CPU (tests) is a choice, not a fallback, and stays quiet.
+            logger.error(
+                "onnx backend landed on the CPU execution provider — "
+                "~26x slower than transformers fp16 (measured 2026-12-14); "
+                "install onnxruntime-gpu or set backend=transformers"
+            )
 
     def _infer(self, image: npt.NDArray[np.uint8]) -> npt.NDArray[np.float32]:
         """BGR frame -> normalised ``[0, 1]`` depth at the same resolution."""

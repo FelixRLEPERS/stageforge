@@ -41,14 +41,41 @@ Adding a layer means adding those three files plus an entry in
 4. Architectural changes need an ADR ([adr/README.md](adr/README.md)).
 5. UTF-8 + LF everywhere (`.editorconfig`, `.gitattributes`,
    `pre-commit` `mixed-line-ending` hook all agree).
+6. **Epistemic labelling in reports/benchmarks** (adopted from the
+   2026-12-14 audit): mark every number `MEASURED` (came out of a
+   tool), `DERIVED` (arithmetic from measured numbers) or `ARGUED`
+   (judgement). "All statements are measured facts" is itself a claim
+   that needs the label. Environment facts (driver, CUDA/cuDNN, package
+   versions, clock state) belong in the artifact set next to the raw
+   logs — a benchmark without its environment is not reproducible.
+7. **Coverage ratchet**: the CI gate is `floor(measured − 1 p.p.)` and
+   is never lowered; raising it when coverage grows is encouraged, not
+   the other way round. Current: gate 80, measured 83 (CI simulation).
+   The one skipped test (`test_missing_extras_raise_actionable_hint`)
+   skips *by design* where `[ml]` extras exist — it asserts the error
+   path of a bare environment.
+8. **Measurement protocol v2** (pre-registered in
+   [canon-test-checklist.md](canon-test-checklist.md), M3): gates are
+   judged on p95 + dropped-rate, never on the average; n ≥ 600 measured
+   frames with ≥ 60 warm-up; a reduced n must be labelled with its n.
 
 > **Known mypy baseline:** `mypy src scripts --strict` reports 8 errors in 5
 > older scripts that pre-date ADR-0009 (`stage_reconstruct.py`,
 > `profile_pipeline.py`, `measure_depth_backends.py`, `export_depth_onnx.py`,
 > `gen_tree.py`; `diagnose_camera.py` was rewritten as a thin CLI in the
 > diagnostics pass and is clean). CI type-checks `src/` only and stays
-> green. Do not try to "fix" that baseline in the middle of an unrelated task —
-> it is tracked as technical debt for the pilot.
+> green. This is a **timeboxed debt, not an open-ended excuse**: a
+> dedicated half-hour slot per pilot milestone clears or re-files it —
+> never "fix it in the middle of an unrelated task".
+
+## Autonomous-audit self-review (before pushing to main)
+
+An agent-authored batch of commits gets one extra gate: re-read the full
+`git diff` of the batch as a reviewer would (not the commit messages —
+the diff), confirm every changed public behaviour has a test and a
+CHANGELOG line, and confirm no file was touched that no task needed.
+Tag the pre-audit state (`git tag audit-<date>-before <sha>`) so
+"before/after" attribution never rests on prose hashes.
 
 ## Commands
 
@@ -83,10 +110,55 @@ budget (decision gates in `docs/canon-test-checklist.md`):
 | `measure_depth_backends.py` | end-to-end depth latency per backend (transformers fp32/fp16, torch.compile, ONNX fp32/fp16 when exported) |
 | `bench_depth_stages.py` | the same path split per stage (processor / transfer / forward / upsample / to_host / normalise) — the optimisation target as a measured fact |
 | `export_depth_onnx.py` | ONNX export; `--fp16` is the M3 half-precision graph |
+| `smoke_fp16_drift.py` | the R3-closing smoke: CUDA-EP assert + mini-timing **before the first `import torch`** (DLL-attribution order), then fp16 drift (primary raw max-abs vs the 0.0037 CPU baseline, tolerance 0.05) and a post-normalise depth-jump diagnostic |
+| `gpu-bench-ortgpu.ps1` | orchestrates the whole smoke on one machine: stop the LLM server (:8090) → measure/bench → drift smoke → server restart + health-check, with a GPU clock/temperature sampler; artefacts land in `out/gpu-bench-<date>/` |
 
 All of them need `.[ml]` (the bench scripts also `[onnx-gpu]` for the
 ONNX rows) and one heavy GPU process at a time — stop any LLM server
-before a run and start it again after.
+before a run and start it again after. To re-run the smoke end-to-end
+(the artefacts that close R3 and gate the tag), on a clean checkout run
+the export first — the smoke presupposes the exported fp16 graph
+(`models/depth_anything_v2_small_fp16.onnx`, gitignored; it needs the
+HF weights of DAv2 Small):
+
+```powershell
+python scripts/export_depth_onnx.py --fp16
+powershell -ExecutionPolicy Bypass -File scripts\gpu-bench-ortgpu.ps1
+```
+
+Machine-specific part: the script kills and restarts the local LLM
+server on :8090 (`D:\llamAmpere\start-qwen4-iq3xxs.cmd`) — edit the
+restart path if the provider differs. Before measuring, the script
+asserts the GPU is idle (`nvidia-smi --query-compute-apps` empty, VRAM
+under threshold; abort on a dirty GPU — "killed :8090" is not "GPU
+free"). The smoke report must carry: pre-flight idle CONFIRMED,
+**n/warmup per row** (Tier rows at the protocol's ≥ 600 / ≥ 60; the
+stage bench's reduced n marked as such), the **excluded-backends list
+with reasons** (torch.compile — ~27 min CUDA trace to a known
+`InternalTorchDynamoError`, covered by the CPU canary; transformers
+fp32 and CPU onnx rows — already MEASURED in the audit),
+`session.get_providers()`, the DLL log (order + torch-in-modules), the
+Tier verdict, raw-drift vs 0.0037, the post-normalise depth-jump,
+clocks/temp, **GPU-idle pre-flight**, environment post, conservation.
+Two comparability artefacts join the list: the **fixed-input hash
+before and after the install** (`sha256` of the seed-4 924×518 frame —
+equal means the 0.0037 CPU baseline and the GPU figure share one input;
+unequal means the CPU baseline is recomputed in the new environment)
+and the **numpy version before/after** (the ORT 1.31.1 wheel requires
+`numpy>=1.21.6`, so the installed 2.5.3 must not move). The smoke also
+logs the **cuDNN DLL names/majors** of both sides: torch cu124 ships
+`cudnn64_9.dll` and the cu13-flavoured ORT extras ship cuDNN 9 under
+the SAME name (cuDNN is suffixed by cuDNN-major, not CUDA-major) —
+which is why the smoke runs the ORT side and the torch side in
+**separate processes** exchanging `.npy` files: one process would bind
+torch to whichever cuDNN `LoadLibrary` resolved first by base name.
+Separate processes also make the ORT process's
+`"torch" in sys.modules == False` a MEASURED fact at the EP assert.
+
+For gate-grade numbers use protocol v2 (see rule 8 above and
+`docs/canon-test-checklist.md` M3): `--frames 600 --warmup 60`, judge on
+the printed p95/std columns, label any reduced n. The 20-frame defaults
+are a smoke test.
 
 ## Adding a test
 

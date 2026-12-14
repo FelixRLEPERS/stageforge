@@ -50,9 +50,10 @@ def _row(label: str, samples: list[float], shape: str) -> dict[str, Any]:
     return {
         "backend": label,
         "avg": f"{values.mean():8.2f}",
-        "min": f"{values.min():8.2f}",
-        "max": f"{values.max():8.2f}",
+        "p50": f"{np.percentile(values, 50):8.2f}",
         "p95": f"{np.percentile(values, 95):8.2f}",
+        "p99": f"{np.percentile(values, 99):8.2f}",
+        "std": f"{values.std():8.2f}",
         "shape": shape,
         "ms": float(values.mean()),
     }
@@ -63,9 +64,10 @@ def _skip(label: str, reason: str) -> dict[str, Any]:
     return {
         "backend": label,
         "avg": na,
-        "min": na,
-        "max": na,
+        "p50": na,
         "p95": na,
+        "p99": na,
+        "std": na,
         "shape": reason[:60],
         "ms": float("inf"),
     }
@@ -87,8 +89,31 @@ def _attempt(label: str, factory: Any, args: argparse.Namespace) -> dict[str, An
 def main(argv: list[str] | None = None) -> int:
     """Load every backend that works here and print the comparison table."""
     parser = argparse.ArgumentParser(description="StageForge depth backend benchmark")
-    parser.add_argument("--frames", type=int, default=20, help="measured iterations")
-    parser.add_argument("--warmup", type=int, default=3, help="unmeasured warm-up runs")
+    parser.add_argument(
+        "--frames",
+        type=int,
+        default=20,
+        help="measured iterations (the M3 protocol asks for >= 600 on the rig)",
+    )
+    parser.add_argument(
+        "--warmup",
+        type=int,
+        default=3,
+        help="unmeasured warm-up runs (the M3 protocol asks for >= 60)",
+    )
+    parser.add_argument(
+        "--only",
+        action="append",
+        default=None,
+        help=(
+            "substring filter on backend labels, repeatable; default = every "
+            "row (full audit reproduction). The ORT smoke uses it to skip the "
+            "torch.compile row: its CUDA trace costs ~27 min to reach a "
+            "known InternalTorchDynamoError (measured 2026-12-14), and that "
+            "path is covered by the CPU canary (tests/test_torch_compile_"
+            "canary.py) instead."
+        ),
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -115,33 +140,56 @@ def main(argv: list[str] | None = None) -> int:
     def att(label: str, factory: Any) -> dict[str, Any]:
         return _attempt(label, factory, args)
 
-    rows = [
-        att("transformers fp32 (device=auto)", lambda: hf_factory(common, device, "fp32")),
-        att("transformers fp16 (cuda)", lambda: hf_factory(common, "cuda", "fp16"))
-        if cuda
-        else _skip("transformers fp16 (cuda)", "skipped: no CUDA"),
-        att("torch.compile fp32", lambda: hf_factory(common, device, "compile")),
-        att(f"onnx ({'cuda' if cuda else 'cpu'})", lambda: onnx_factory(common)),
+    # Candidates are (label, factory-or-None, skip-reason); the --only
+    # filter runs BEFORE any factory is built, so excluded rows cost
+    # nothing — that is the point for the ORT smoke (see --only help).
+    candidates: list[tuple[str, Any, str]] = [
+        (
+            "transformers fp32 (device=auto)",
+            lambda: hf_factory(common, device, "fp32"),
+            "",
+        ),
+        (
+            "transformers fp16 (cuda)",
+            (lambda: hf_factory(common, "cuda", "fp16")) if cuda else None,
+            "" if cuda else "skipped: no CUDA",
+        ),
+        ("torch.compile fp32", lambda: hf_factory(common, device, "compile"), ""),
+        (f"onnx ({'cuda' if cuda else 'cpu'})", lambda: onnx_factory(common), ""),
     ]
     if ONNX_FP16_MODEL.is_file():
         # M3 optimisation: the half-precision graph, same session-opening path.
-        rows.append(
-            att(
+        candidates.append(
+            (
                 f"onnx fp16 ({'cuda' if cuda else 'cpu'})",
                 lambda: onnx_factory(common, ONNX_FP16_MODEL),
+                "",
             )
         )
 
-    print(f"{'backend':<34}{'avg':>9}{'min':>9}{'max':>9}{'p95':>9}  shape")
+    rows: list[dict[str, Any]] = []
+    for label, factory, skip_reason in candidates:
+        if args.only and not any(pattern in label for pattern in args.only):
+            rows.append(_skip(label, "not selected (--only)"))
+        elif factory is None:
+            rows.append(_skip(label, skip_reason))
+        else:
+            rows.append(att(label, factory))
+
+    print(f"{'backend':<34}{'avg':>9}{'p50':>9}{'p95':>9}{'p99':>9}{'std':>9}  shape")
     for row in rows:
         print(
-            f"{row['backend']:<34}{row['avg']:>9}{row['min']:>9}"
-            f"{row['max']:>9}{row['p95']:>9}  {row['shape']}"
+            f"{row['backend']:<34}{row['avg']:>9}{row['p50']:>9}"
+            f"{row['p95']:>9}{row['p99']:>9}{row['std']:>9}  {row['shape']}"
         )
 
     best = min(rows, key=lambda row: row["ms"])
     verdict = "OK" if best["ms"] <= BUDGET_MS else "FAIL"
     print(f"recommended: {best['backend']}, {best['ms']:.1f} ms -> budget 33 ms: {verdict}")
+    print(
+        "note: verdict is on the average; the M3 gate (docs/canon-test-checklist.md)"
+        " is p95 <= 33 ms AND dropped < 0.1% sustained — judge on p95, not avg"
+    )
     return 0
 
 

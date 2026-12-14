@@ -38,6 +38,11 @@ class _LatestSlot:
     until a frame *newer* than the one the pipeline last consumed shows
     up, so a slow consumer never sees the same frame twice and a dead
     camera surfaces as an error instead of a hang.
+
+    ``overwrites`` counts frames replaced in the slot before the consumer
+    took them — capture-side frame loss ("can't keep up"), a different
+    cause from the pipeline's latency-budget drops ("frame went stale"),
+    which the M3 gate judges separately.
     """
 
     def __init__(self) -> None:
@@ -45,10 +50,32 @@ class _LatestSlot:
         self._frame: Frame | None = None
         self._error = ""
         self._stopped = False
+        self._consumed = -1
+        self._overwrites = 0
+        self._puts = 0
+        self._taken = 0
+
+    @property
+    def overwrites(self) -> int:
+        """Frames replaced in the slot before being consumed."""
+        return self._overwrites
+
+    @property
+    def puts(self) -> int:
+        """Frames the reader delivered to the slot (the offered count)."""
+        return self._puts
+
+    @property
+    def taken(self) -> int:
+        """Frames the consumer took out of the slot."""
+        return self._taken
 
     def put(self, frame: Frame) -> None:
         """Store ``frame`` as the newest and wake any waiter."""
         with self._cond:
+            if self._frame is not None and self._frame.sequence != self._consumed:
+                self._overwrites += 1
+            self._puts += 1
             self._frame = frame
             self._cond.notify_all()
 
@@ -71,6 +98,8 @@ class _LatestSlot:
             while True:
                 frame = self._frame
                 if frame is not None and frame.sequence > after_sequence:
+                    self._consumed = frame.sequence
+                    self._taken += 1
                     return frame
                 if self._error:
                     raise SourceUnavailableError(self._error)
@@ -118,6 +147,34 @@ class MultiCameraSource(CaptureSource):
     def rounds(self) -> int:
         """Number of completed read rounds."""
         return self._rounds
+
+    @property
+    def slot_overwrites(self) -> int:
+        """Frames lost in the latest-wins slots (threaded mode only).
+
+        Capture-side loss — distinct from the pipeline's latency-budget
+        drops; the M3 gate (docs/canon-test-checklist.md) judges the two
+        causes separately. Zero in direct mode, which has no slots.
+        """
+        return sum(slot.overwrites for slot in self._slots)
+
+    @property
+    def offered_captures(self) -> int:
+        """Frames the reader threads delivered to the slots (threaded only).
+
+        The conservation identity the M3 accounting rests on::
+
+            offered_captures == slot_overwrites + taken + pending
+
+        where ``pending`` is the last unconsumed frame per slot at close
+        (0..len(sources)). Direct mode has no slots and reads 0.
+        """
+        return sum(slot.puts for slot in self._slots)
+
+    @property
+    def taken_frames(self) -> int:
+        """Frames the consumer took out of the slots (threaded only)."""
+        return sum(slot.taken for slot in self._slots)
 
     @property
     def sources(self) -> tuple[CaptureSource, ...]:
