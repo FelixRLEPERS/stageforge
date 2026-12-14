@@ -11,9 +11,17 @@
 # "synthetic" = generated frames, no hardware, no torch (dry runs, CI)
 mode: monocular
 
+pipeline:
+  latency_budget_frames: 4   # a frame older than this many camera frames
+                             # (4 / 30 fps ~= 133 ms) is dropped and counted
+                             # in RunStats.dropped instead of reaching air;
+                             # 0 or negative disables the check
+
 camera:
   num_cameras: 2
   max_skew: 2
+  threaded: true             # reader thread per camera + latest-wins slot:
+                             # read no longer serialises with processing (see multi.py)
   cameras:
     - name: "5D Mark IV"
       source: 0

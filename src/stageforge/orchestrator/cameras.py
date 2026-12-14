@@ -47,7 +47,12 @@ def build_capture(
 
     if len(sources) == 1:
         return sources[0], None
-    multi = MultiCameraSource(sources, max_skew=int(camera_cfg.get("max_skew", 2)))
+    multi = MultiCameraSource(
+        sources,
+        max_skew=int(camera_cfg.get("max_skew", 2)),
+        threaded=bool(camera_cfg.get("threaded", False)),
+        fps=fps,
+    )
     return multi, multi
 
 
